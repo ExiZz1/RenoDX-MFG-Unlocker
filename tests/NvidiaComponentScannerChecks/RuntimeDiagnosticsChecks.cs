@@ -20,6 +20,8 @@ internal static class RuntimeDiagnosticsChecks
         yield return ("diagnostics inspection is read-only and handles missing logs",ReadOnly);
         yield return ("Intel addon policy uses minimum 1.5.8 and rejects malformed versions",IntelVersions);
         yield return ("diagnostics 1.7 schema retains process correlation and never infers activity from version",Schema17);
+        yield return ("rc4 XeMFG missing runtime events retain exact component and historical provenance",IntelMissing);
+        yield return ("rc5 diagnostics summarize Intel selection without mapping placeholders or exposing raw JSON in the heading",SelectionSummary);
     }
     private static RuntimeLogInput Native(params string[] extra)=>new(Path.Combine(Path.GetDirectoryName(Exe)!,"MFGAdaUnlock-XeMFG.log"),
         JsonSerializer.Serialize(new{@event="native_session",utc="2026-10-29T11:58:00Z",executable="Game.exe",executable_version="1.0.0.0",addon="1.6.0",pid=42,tick=1000})+"\n"+string.Join("\n",extra),Now);
@@ -29,6 +31,32 @@ internal static class RuntimeDiagnosticsChecks
         RuntimeDiagnosticsService.Analyze(Exe,version,process??Current,[log],Now,installed,installationHashesVerified:installed is not null);
     private static void Check(bool v,string m){if(!v)throw new Exception(m);}
     private static bool Active(RuntimeDiagnosticReport r)=>r.Statuses.Any(s=>s.Contains(": Active reported",StringComparison.Ordinal));
+    private static void SelectionSummary()
+    {
+        const string selection="""{"event":"runtime_selection","pid":42,"tick":1003,"provider_path":"nested/libxess_fg.dll","xell_path":"nested/libxell.dll"}""";
+        const string placeholder="""{"event":"native_streamline_version","pid":42,"tick":1002,"interposer":"not_mapped"}""";
+        var report=Inspect(Native(placeholder,selection));
+        var row=report.Evidence.Single(e=>e.StartsWith("Runtime selected",StringComparison.Ordinal));
+        Check(row.Split('\n')[0]=="Runtime selected (not loaded proof) · libxess_fg.dll / libxell.dll"&&row.EndsWith(selection,StringComparison.Ordinal),
+            "Selection evidence loses raw details or mixes them into the summary.");
+        Check(!report.Evidence.Any(e=>e.StartsWith("Mapped version reported",StringComparison.Ordinal))&&!Active(report),"The not_mapped placeholder was treated as runtime evidence.");
+    }
+    private static void IntelMissing()
+    {
+        const string rejected="""{"event":"startup_rejected","pid":42,"tick":1002,"reason":"missing_Intel_runtime:libxess_fg.dll"}""";
+        const string files="""{"event":"runtime_files","pid":42,"tick":1001,"libxess_fg.dll":{"state":"missing"},"libxell.dll":{"state":"missing"}}""";
+        const string unknown="""{"event":"a_future_event","pid":42,"tick":1003,"reason":"missing_Intel_runtime:libxell.dll"}""";
+        var log=Native(rejected,unknown);
+        log=log with{Text=log.Text.Replace("1.6.0","1.10.0",StringComparison.Ordinal)};
+        var single=Inspect(log);
+        var error=single.Messages.Single(m=>m.IntelSetupRelevant);
+        Check(error.Component=="libxess_fg.dll"&&error.CurrentSession&&error.RecordedUtc==Current.StartedUtc?.AddMilliseconds(2)&&error.Details==rejected,"Wrong missing component or event provenance.");
+        log=log with{Text=log.Text+"\n"+files+"\n"+JsonSerializer.Serialize(new{@event="native_session",utc="2026-10-29T11:59:00Z",executable="Game.exe",executable_version="1.0.0.0",addon="1.10.0",pid=43,tick=2000})};
+        var historical=Inspect(log,Current with{Id=43,StartedUtc=Now.AddMinutes(-1)});
+        var prior=historical.Messages.Where(m=>m.IntelSetupRelevant).ToArray();
+        Check(prior.Length==2&&prior.All(m=>!m.CurrentSession&&m.SourceLog=="MFGAdaUnlock-XeMFG.log")&&!Active(historical),"Historical missing DLL contaminated latest runtime state.");
+        Check(historical.Evidence.All(e=>!e.Contains("Р’",StringComparison.Ordinal)),"Generated separator is corrupted.");
+    }
     private static void Missing(){var r=RuntimeDiagnosticsService.Analyze(Exe,"1.0.0.0",new(null,null,"not running"),[],Now);Check(!Active(r)&&r.Warnings.Any(w=>w.StartsWith("No supported logs")),"Missing logs inferred activity");}
     private static void Previous()
     {

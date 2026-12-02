@@ -10,7 +10,10 @@ public sealed record IntelRuntimeAsset(string Name, string Source, string Versio
 public sealed record VerifiedIntelRuntime(string DirectoryPath);
 public enum IntelIntegration { D3D12, VulkanExperimental }
 public sealed record IntelInstallPlan(string Root, string Executable, string Target, string ContextHash,
-    IReadOnlyList<StreamlineComponentPlanEntry> Entries, IntelIntegration Integration=IntelIntegration.D3D12);
+    IReadOnlyList<StreamlineComponentPlanEntry> Entries, IntelIntegration Integration=IntelIntegration.D3D12)
+{
+    internal GameFileInventory? Inventory {get;init;}
+}
 
 /// <summary>Pinned to the pair reviewed by the upstream addon, not the newest arbitrary Intel release.</summary>
 public sealed class IntelRuntimeService
@@ -154,10 +157,15 @@ public sealed class IntelRuntimeService
             rows.Add(new(asset.Name,Path.Combine(package.DirectoryPath,asset.Name),destination,asset.Version.Length==0?"License / notice":asset.Version,asset.Sha256,
                 existingVersion,hash,action,action!="No change",false,action=="No change"?"Identical SHA-256; no write or backup is needed.":"Pinned Intel catalog; only the explicitly confirmed destination is changed. License and notice files accompany the DLLs. Runtime activity and game compatibility remain unverified."));
         }
-        return new(root,exe,target,Hash(exe)+":"+Hash(addon),rows,integration);
+        var observation=UnifiedGameInventory.Capture(GameContext.Create(root,exe),rows.Select(r=>r.TargetPath).Where(File.Exists),token);
+        return new(root,exe,target,Hash(exe)+":"+Hash(addon),rows,integration){Inventory=observation};
     }
     private string SafeVersion(string path) { try { return version(path); } catch { return "Unknown version"; } }
-    private static string Hash(string path)=>Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))).ToLowerInvariant();
+    private static string Hash(string path)
+    {
+        using var stream=File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+    }
     public async Task<BackupTransactionResult?> InstallAsync(VerifiedIntelRuntime package,IntelInstallPlan displayed,bool confirmedD3d12Inputs,BackupRestoreService backup,IProgress<int>? progress=null,CancellationToken token=default)
     {
         var fresh=await PreviewAsync(package,displayed.Root,displayed.Executable,displayed.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
@@ -169,12 +177,34 @@ public sealed class IntelRuntimeService
             files.Add(new(Path.GetRelativePath(fresh.Root,row.TargetPath),bytes,row.ExistingSha256 is not null,row.ExistingSha256));
         }
         token.ThrowIfCancellationRequested();
-        if(running(fresh.Executable) || Hash(fresh.Executable)+":"+Hash(Path.Combine(Path.GetDirectoryName(fresh.Executable)!,"renodx-mfgunlock.addon64"))!=fresh.ContextHash)
-            throw new IOException("Game process, EXE or addon changed before write.");
+        void CheckIdentity()
+        {
+            RuntimeTargetPolicy.Validate(fresh.Root,fresh.Executable,fresh.Target,true);
+            var addon=Path.Combine(Path.GetDirectoryName(fresh.Executable)!,"renodx-mfgunlock.addon64");
+            StreamlineStagingEvidenceService.EnsureNoReparsePoints(fresh.Root,addon);
+            if(running(fresh.Executable) || Hash(fresh.Executable)+":"+Hash(addon)!=fresh.ContextHash)
+                throw new IOException("Game process, EXE or addon changed before write.");
+        }
+        async Task VerifyTargets()
+        {
+            CheckIdentity();
+            foreach(var asset in Assets)
+                await VerifyFileAsync(Path.Combine(fresh.Target,asset.Name),asset,token).ConfigureAwait(false);
+        }
+        CheckIdentity();
         // Re-evaluate the complete inventory immediately before handing bytes to the existing transaction authority.
         var final=await PreviewAsync(package,fresh.Root,fresh.Executable,fresh.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
-        if(!final.Entries.SequenceEqual(fresh.Entries)) throw new IOException("Intel target inventory changed before write.");
-        if(files.Count==0) return null;
-        return await backup.ExecuteWithProgressAsync(fresh.Root,files,progress,token).ConfigureAwait(false);
+        if(final.ContextHash!=fresh.ContextHash || !final.Entries.SequenceEqual(fresh.Entries))
+            throw new IOException("Intel target inventory changed before write.");
+        if(files.Count==0) {
+            await VerifyTargets().ConfigureAwait(false);
+            return null;
+        }
+        var result=await backup.ExecuteGuardedAsync(fresh.Root,files,_=>CheckIdentity(),progress,token,
+            index=>{if(index==files.Count-1)VerifyTargets().GetAwaiter().GetResult();}).ConfigureAwait(false);
+        var restore=backup.PreviewRestore(fresh.Root,result.TransactionId);
+        if(!restore.ManifestVerified || restore.Status!="Completed")
+            throw new InvalidDataException("Intel transaction manifest could not be verified. Inspect Restore.");
+        return result;
     }
 }

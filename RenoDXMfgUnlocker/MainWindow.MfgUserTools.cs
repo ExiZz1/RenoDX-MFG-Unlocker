@@ -8,9 +8,7 @@ namespace RenoDXMfgUnlocker;
 
 public partial class MainWindow
 {
-    private static readonly string MfgUserDirectory = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker", "SettingsTools");
-    private static string UserDataPath(string name) => Path.Combine(MfgUserDirectory, name + ".json");
+    private string UserDataPath(string name) => Path.Combine(localDataRoot, "SettingsTools", name + ".json");
     private HashSet<string>? mfgFavorites;
 
     private IEnumerable<(MfgSettingsDocument Document, MfgUnlockSettingRow Row, MfgProfileValue Display)> ProfileRows() =>
@@ -25,7 +23,7 @@ public partial class MainWindow
     private HashSet<string> Favorites() => mfgFavorites ??= new(
         ReadUserData<string>("favorites").Where(x => x is { Length: > 0 and <= 200 }), StringComparer.OrdinalIgnoreCase);
 
-    private static T[] ReadUserData<T>(string name)
+    private T[] ReadUserData<T>(string name)
     {
         try { return MfgUserData.Read<T[]>(UserDataPath(name)); }
         catch (FileNotFoundException) { return []; }
@@ -92,29 +90,52 @@ public partial class MainWindow
         QueueMfgEditUpdate();
     }
 
-    private void MfgProfiles_Click(object sender, RoutedEventArgs e)
+    private void PopulateMfgProfileSection()
     {
+        if (MfgProfilesHost.Children.Count > 0) return;
         var language = LocalizedPresentation.Language;
         List<MfgUserProfile> profiles;
         try { profiles = MfgUserData.Read<MfgUserProfile[]>(UserDataPath("profiles")).Select(MfgUserData.Validate).ToList(); }
         catch (FileNotFoundException) { profiles = []; }
         catch (DirectoryNotFoundException) { profiles = []; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
-        { ShowThemeDialog("MFG profiles", "Could not read the profile library.", true); return; }
-        var body = new StackPanel();
-        body.Children.Add(ToolText("Profiles preview values for the selected game. Use Save settings to write them."));
+        { MfgProfilesHost.Children.Add(ToolText("Could not read the profile library.")); return; }
+        var body = MfgProfilesHost;
+        var creation = new StackPanel();
+        creation.Children.Add(PageSectionHeading("Create profile", "Icon_profile"));
+        creation.Children.Add(ToolText("Profiles preview values for the selected game. Use Save settings to write them."));
         var name = new TextBox { MaxLength = 80, Margin = new Thickness(0, 4, 0, 8),
             ToolTip = language.Lookup("Profile name") };
-        body.Children.Add(ToolText("Profile name"));
-        body.Children.Add(name);
+        creation.Children.Add(ToolText("Profile name"));
+        creation.Children.Add(name);
         var nameStatus = ToolText("");
         LocalizedPresentation.SetPreserveOriginal(nameStatus, true);
-        body.Children.Add(nameStatus);
-        var list = new ListBox { DisplayMemberPath = nameof(MfgUserProfile.Name), MinHeight = 65, MaxHeight = 170 };
-        body.Children.Add(list);
-        var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        body.Children.Add(actions);
-        var window = CreateInfoDialog("MFG profiles", body, 680, 510);
+        creation.Children.Add(nameStatus);
+        var library = new StackPanel();
+        library.Children.Add(PageSectionHeading("Local profiles", "Icon_history"));
+        var list = new ListBox { DisplayMemberPath = nameof(MfgUserProfile.Name), MinHeight = 65, MaxHeight = 200 };
+        library.Children.Add(list);
+        var details = new StackPanel { Margin = new Thickness(0, 6, 0, 0), Visibility = Visibility.Collapsed };
+        details.Children.Add(ToolText("Profile details", 12));
+        var selection = ToolText("");
+        LocalizedPresentation.SetPreserveOriginal(selection, true);
+        details.Children.Add(selection);
+        library.Children.Add(details);
+        var transfer = new StackPanel();
+        transfer.Children.Add(PageSectionHeading("Import and export", "Icon_sources"));
+        WrapPanel AddActions(StackPanel panel)
+        {
+            var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            panel.Children.Add(row);
+            var card = PageSurface(panel);
+            card.SetResourceReference(MarginProperty, "DensitySectionGap");
+            body.Children.Add(card);
+            return row;
+        }
+        var createActions = AddActions(creation);
+        var profileActions = AddActions(library);
+        var transferActions = AddActions(transfer);
+        var window = this;
         void Refresh(MfgUserProfile? current = null)
         {
             list.ItemsSource = profiles.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
@@ -129,12 +150,13 @@ public partial class MainWindow
             profiles = next.ToList();
             Refresh(profile);
         }
-        Button Add(string label, Action click)
+        Button Add(WrapPanel actions, string label, Action click)
         {
             var button = new Button { Content = label, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 6, 6) };
             actions.Children.Add(button);
             button.Click += (_, _) =>
             {
+                if (AnyFileOperationBusy) return;
                 try { click(); }
                 catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException)
                 { ShowThemeDialog("MFG profiles", "The profile data is invalid or exceeds the allowed size.", true); }
@@ -143,7 +165,7 @@ public partial class MainWindow
             };
             return button;
         }
-        var save = Add("Save local profile", () =>
+        var save = Add(createActions, "Save local profile", () =>
         {
             var values = ProfileRows().Where(x => x.Row.CanEdit && IsProfileValueValid(x.Row.Definition, x.Display.Value))
                 .Select(x => x.Display).ToArray();
@@ -155,11 +177,11 @@ public partial class MainWindow
                 !ShowThemeConfirmation("Replace local profile?", profile.Name, window)) return;
             Store(profile);
         });
-        var preview = Add("Preview profile", () =>
+        var preview = Add(profileActions, "Preview profile", () =>
         {
             if (list.SelectedItem is MfgUserProfile profile) PreviewMfgProfile(profile, window);
         });
-        Add("Import profile", () =>
+        Add(transferActions, "Import profile", () =>
         {
             var picker = new OpenFileDialog { Filter = "MFG profile (*.json)|*.json", CheckFileExists = true };
             if (ShowNativeDialog(picker, window) != true) return;
@@ -172,7 +194,7 @@ public partial class MainWindow
             Store(imported);
             PreviewMfgProfile(imported, window);
         });
-        var export = Add("Export profile", () =>
+        var export = Add(transferActions, "Export profile", () =>
         {
             if (list.SelectedItem is not MfgUserProfile profile) return;
             var picker = new SaveFileDialog { Filter = "MFG profile (*.json)|*.json", FileName = "RenoDX-MFG-Profile.json",
@@ -183,7 +205,7 @@ public partial class MainWindow
                 throw new InvalidDataException();
             MfgUserData.Write(picker.FileName, MfgUserData.Validate(profile));
         });
-        var delete = Add("Delete local profile", () =>
+        var delete = Add(profileActions, "Delete local profile", () =>
         {
             if (list.SelectedItem is not MfgUserProfile profile || !ShowThemeConfirmation("Delete local profile?", profile.Name, window)) return;
             var next = profiles.Where(p => !ReferenceEquals(p,profile)).ToArray();
@@ -194,13 +216,18 @@ public partial class MainWindow
         void SelectionChanged()
         {
             preview.IsEnabled = export.IsEnabled = delete.IsEnabled = list.SelectedItem is MfgUserProfile;
-            if (list.SelectedItem is MfgUserProfile profile) name.Text = profile.Name;
+            if (list.SelectedItem is MfgUserProfile profile)
+            {
+                name.Text = profile.Name;
+                selection.Text = profile.Name;
+            }
+            details.Visibility = list.SelectedItem is MfgUserProfile ? Visibility.Visible : Visibility.Collapsed;
         }
         list.SelectionChanged += (_, _) => SelectionChanged();
         void UpdateName()
         {
             save.IsEnabled = MfgUserData.IsProfileNameValid(name.Text.Trim());
-            nameStatus.Text = save.IsEnabled ? "" : language.Lookup("Enter a profile name of 1 to 80 characters.");
+            nameStatus.Text = save.IsEnabled ? "" : LocalizedPresentation.Language.Lookup("Enter a profile name of 1 to 80 characters.");
             nameStatus.Visibility = save.IsEnabled ? Visibility.Collapsed : Visibility.Visible;
         }
         name.TextChanged += (_, _) => UpdateName();
@@ -208,7 +235,6 @@ public partial class MainWindow
         SelectionChanged();
         UpdateName();
         LocalizedPresentation.RefreshGeneratedItems(body);
-        window.ShowDialog();
     }
 
     private void PreviewMfgProfile(MfgUserProfile profile, Window owner)
@@ -269,9 +295,6 @@ public partial class MainWindow
         StageMfgValues(staged);
     }
 
-    private static string HistoryTarget(string exe) =>
-        MfgUnlockSettingsService.GetSha256(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(exe).ToUpperInvariant()));
-
     private bool RecordMfgHistory(string exe, string game, string transaction,
         (MfgSettingsDocument Doc, Dictionary<string, string> Changes)[] edits)
     {
@@ -281,26 +304,36 @@ public partial class MainWindow
             var label = new MfgProfileValue(e.Doc.Service.ConfigFileName, e.Doc.Service.SectionFor(state.Definition), c.Key, c.Value).Caption;
             return new MfgHistoryChange(label, state.EffectiveValue, c.Value);
         })).ToArray();
+        return RecordMfgHistory(exe,game,transaction,changes);
+    }
+
+    private bool RecordMfgHistory(string exe,string game,string transaction,MfgHistoryChange[] changes)
+    {
         try
         {
             var history = ReadUserData<MfgHistoryEntry>("history");
-            MfgUserData.Write(UserDataPath("history"), new[] { new MfgHistoryEntry(game, HistoryTarget(exe), transaction,
+            MfgUserData.Write(UserDataPath("history"), new[] { new MfgHistoryEntry(game, MfgUserData.HistoryTarget(exe), transaction,
                 DateTimeOffset.UtcNow, changes) }.Concat(history.Where(h=>h is not null)).Take(25).ToArray());
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
     }
 
-    private async void MfgHistory_Click(object sender, RoutedEventArgs e)
+    private void PopulateMfgHistorySection()
     {
-        if (AnyFileOperationBusy || selectedExe is not {} exe || selectedGameRoot is not {} root) return;
-        var history = ReadUserData<MfgHistoryEntry>("history").Where(h => h is not null && h.Target == HistoryTarget(exe) &&
+        var body = MfgHistoryHost;
+        body.Children.Clear();
+        if (selectedExe is not {} exe || selectedGameRoot is not {} root || !HasCurrentExecutable())
+        {
+            body.Children.Add(ToolText("Select a game and its executable on Home first."));
+            return;
+        }
+        var history = ReadUserData<MfgHistoryEntry>("history").Where(h => h is not null && h.Target == MfgUserData.HistoryTarget(exe) &&
             h.Changes is not null && Guid.TryParseExact(h.Transaction,"N",out _)).ToArray();
         var language = LocalizedPresentation.Language;
-        var body = new StackPanel();
-        body.Children.Add(ToolText(language.Lookup("This restores whole configuration files from the selected save, including settings outside the history list.")));
+        body.Children.Add(ToolText("This restores whole configuration files from the selected save, including settings outside the history list."));
         if (history.Length == 0) body.Children.Add(ToolText("No saved MFG changes for this executable."));
-        var window = CreateInfoDialog("MFG settings history", body, 720, 560);
+
         foreach (var entry in history)
         {
             var heading = entry.SavedUtc.ToLocalTime().ToString("g",language.Culture) + " · " + entry.Game;
@@ -309,12 +342,9 @@ public partial class MainWindow
             LocalizedPresentation.SetPreserveOriginal(rows,true);
             details.Children.Add(rows);
             var restore = new Button { Content = language.Lookup("Preview transaction recovery"), HorizontalAlignment = HorizontalAlignment.Left };
-            restore.Click += async (_, _) =>
+            restore.Click += (_, _) =>
             {
-                if (AnyFileOperationBusy || selectedExe != exe || selectedGameRoot != root) return;
-                restore.IsEnabled = false;
-                try { await ShowRestoreManagerAsync(root, CreateBackupService(root), window, entry.Transaction); }
-                finally { restore.IsEnabled = true; }
+                if (selectedExe == exe && selectedGameRoot == root) OpenRecoveryPage(entry.Transaction);
             };
             details.Children.Add(restore);
             var item = new Expander { Header = heading, Content = details, Margin = new Thickness(0, 0, 0, 8) };
@@ -322,7 +352,5 @@ public partial class MainWindow
             body.Children.Add(item);
         }
         LocalizedPresentation.RefreshGeneratedItems(body);
-        window.ShowDialog();
-        if (selectedExe == exe && !AnyFileOperationBusy) await LoadMfgSettingsAsync();
     }
 }

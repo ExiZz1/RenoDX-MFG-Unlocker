@@ -15,7 +15,23 @@ public partial class SetupWizardView : UserControl
 {
     private static readonly string[] Steps=["Select Game","Scan Game","Choose Runtime","Prepare Components","Review Changes","Install & Verify"];
     public SetupWizardView(){InitializeComponent();VersionText.Text="v"+typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;}
-    internal void UseEmbeddedLayout(){var grid=(Grid)Content;grid.RowDefinitions[0].Height=new GridLength(0);grid.Children[0].Visibility=Visibility.Collapsed;}
+    internal void UseEmbeddedLayout()
+    {
+        var grid = (Grid)Content;
+        grid.RowDefinitions[0].Height = new GridLength(0);
+        grid.Children[0].Visibility = Visibility.Collapsed;
+        SetEmbeddedWidth(ActualWidth);
+        SizeChanged += (_, e) => { if (e.WidthChanged) SetEmbeddedWidth(e.NewSize.Width); };
+    }
+
+    internal void SetEmbeddedWidth(double width)
+    {
+        var compact = width < 1050;
+        StepRailColumn.Width = new GridLength(compact ? 134 : 186);
+        DetailsColumn.Width = new GridLength(compact ? 198 : width>=1250 ? 294 : 275);
+        SidebarBorder.Padding = new Thickness(compact ? 9 : 16);
+        WizardWorkspace.Margin = compact ? new Thickness(12, 12, 12, 12) : new Thickness(20, 16, 20, 16);
+    }
     private void HeaderDrag(object sender,MouseButtonEventArgs e){if(e.LeftButton==MouseButtonState.Pressed)Window.GetWindow(this)?.DragMove();}
     internal static bool CanVisit(int current,int requested,bool busy)=>!busy && requested>=0 && requested<=current && requested<Steps.Length;
     internal static bool CanContinue(int step,bool busy,bool executable,bool targetAndInputs,bool packageChoice,bool approval)=>!busy && step switch {0=>executable,1=>true,2=>targetAndInputs,3=>targetAndInputs&&packageChoice,4=>targetAndInputs&&approval,_=>false};
@@ -53,7 +69,7 @@ public partial class SetupWizardView : UserControl
         foreach(var action in new[]{"Replace","Add","Blocked / Skipped"}){
             var count=all is null?"—":Filter(all,action).Count().ToString();var panel=new Grid();panel.ColumnDefinitions.Add(new(){Width=new GridLength(44)});panel.ColumnDefinitions.Add(new());var value=Label(count,23);value.Margin=new Thickness(0);value.FontWeight=FontWeights.SemiBold;value.Foreground=Brush("#BE9AF5");value.VerticalAlignment=VerticalAlignment.Center;panel.Children.Add(value);var caption=Label(action,12);caption.Margin=new Thickness(4,0,0,0);caption.VerticalAlignment=VerticalAlignment.Center;Grid.SetColumn(caption,1);panel.Children.Add(caption);var card=Card(panel,12);card.Margin=new Thickness(0,4,0,6);SidebarPanel.Children.Add(card);
         }
-        SidebarPanel.Children.Add(Label(all is null?"Preview not prepared":"Backup planned",14));
+        SidebarPanel.Children.Add(Label(BackupCaption(all),14));
         SidebarPanel.Children.Add(Label("Original bytes are saved before replacement. Restore checks for external changes.",12));
         SidebarPanel.Children.Add(Label("Integrity and compatibility are separate checks. Files on disk do not prove active MFG.",12));
         if(target is not null){SidebarPanel.Children.Add(Label("Target"));SidebarPanel.Children.Add(CopyValue(target));}
@@ -74,13 +90,92 @@ public partial class SetupWizardView : UserControl
         }
         return grid;
     }
+    internal FrameworkElement ScenarioCards<T>(IEnumerable<(T Value,string Icon,string Title,string Description)> choices,T selected,Action<T> choose)
+    {
+        var cards=new StackPanel();
+        foreach(var item in choices) {
+            var active=EqualityComparer<T>.Default.Equals(item.Value,selected);
+            var layout=new Grid();
+            layout.ColumnDefinitions.Add(new(){Width=new GridLength(36)});
+            layout.ColumnDefinitions.Add(new());
+            var mark=new System.Windows.Shapes.Path {
+                Data=Geometry.Parse(item.Icon switch {
+                    "Refresh"=>"M17,7 A7,7 0 1 0 18,13 M17,2 L17,7 L12,7",
+                    "Lightning"=>"M11,1 L3,11 L9,11 L8,19 L17,8 L11,8 Z",
+                    "Sliders"=>"M2,4 H18 M2,10 H18 M2,16 H18 M6,1 V7 M14,7 V13 M8,13 V19",
+                    "Gamepad"=>"M5,5 H15 Q18,5 19,13 Q19,17 16,15 L13,12 H7 L4,15 Q1,17 1,13 Q2,5 5,5 M4,9 H8 M6,7 V11 M13,8 H14 M15,10 H16",
+                    _=>"M1,5 H8 L10,7 H19 V17 H1 Z M10,9 V15 M7,12 H13"
+                }),
+                Width=20,Height=20,Stretch=Stretch.Uniform,StrokeThickness=1.6,
+                Stroke=Brush("#C7A5F2"),StrokeLineJoin=PenLineJoin.Round,
+                VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Left
+            };
+            layout.Children.Add(mark);
+            var body=new StackPanel();
+            var title=Label(item.Title,15);
+            title.FontWeight=FontWeights.SemiBold;
+            body.Children.Add(title);
+            body.Children.Add(Label(item.Description,12));
+            Grid.SetColumn(body,1);
+            layout.Children.Add(body);
+            var card=new Button {
+                Content=layout,Style=(Style)FindResource("WizardCardButton"),
+                Padding=new Thickness(13,8,13,8),Margin=new Thickness(0,0,0,7),
+                Background=Brush(active?"#30223F":"#15151D"),BorderBrush=Brush(active?"#A271F2":"#37303F"),
+                BorderThickness=new Thickness(active?2:1)
+            };
+            System.Windows.Automation.AutomationProperties.SetName(card,LocalizedPresentation.Language.Lookup(item.Title));
+            if(active)System.Windows.Automation.AutomationProperties.SetItemStatus(card,LocalizedPresentation.Language.Lookup("Selected"));
+            card.Click+=(_,_)=>choose(item.Value);
+            cards.Children.Add(card);
+        }
+        return cards;
+    }
+    internal static double ClampOffset(double offset,double scrollableHeight)=>Math.Clamp(offset,0,scrollableHeight);
+    internal static string BackupCaption(IReadOnlyList<StreamlineComponentPlanEntry>? rows) => rows is null
+        ? "Preview not prepared" : rows.Any(row=>row.IsSelected&&row.ExistingSha256 is not null)?"Backup planned"
+        : rows.Any(row=>row.IsSelected)?"No original backup needed. Restore records new files.":"No backup needed";
+    internal FrameworkElement ReadinessRow(string title,string status,bool localizedTitle=false)
+    {
+        var color=status switch {
+            "Available" or "Confirmed" or "Verified SHA-256" or "Verified at last preparation"=>"#97D4AD",
+            "Blocked" or "Not supported" or "Different on disk · blocked"=>"#F2A0A8",
+            "Missing components" or "Confirmed by you" or "Requires your confirmation" or "Requires review" or
+                "Missing on disk · planned install" or "Different on disk · planned replacement"=>"#EAC687",
+            _=>"#AAA2B8"
+        };
+        var row=new Grid {Margin=new Thickness(0,2,0,2)};
+        row.ColumnDefinitions.Add(new(){Width=new GridLength(20)});
+        row.ColumnDefinitions.Add(new(){Width=new GridLength(3,GridUnitType.Star)});
+        row.ColumnDefinitions.Add(new(){Width=new GridLength(2,GridUnitType.Star)});
+        var mark=new System.Windows.Shapes.Path {
+            Data=Geometry.Parse(status switch {
+                "Available" or "Confirmed" or "Verified SHA-256" or "Verified at last preparation"=>"M1,6 L4,9 L10,2",
+                "Blocked" or "Not supported" or "Different on disk · blocked"=>"M2,2 L9,9 M9,2 L2,9",
+                "Missing components" or "Confirmed by you" or "Requires your confirmation" or "Requires review" or
+                    "Missing on disk · planned install" or "Different on disk · planned replacement"=>"M5,1 V6 M5,8 V10",
+                _=>"M2,5 H9"
+            }),
+            Width=12,Height=12,Stroke=Brush(color),StrokeThickness=1.7,Stretch=Stretch.Uniform,
+            HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Center
+        };
+        row.Children.Add(mark);
+        var caption=Label(localizedTitle?title:LocalizedPresentation.Language.Lookup(title),12);
+        LocalizedPresentation.SetPreserveOriginal(caption,true);
+        Grid.SetColumn(caption,1);row.Children.Add(caption);
+        var value=Label(LocalizedPresentation.Language.Lookup(status),12);value.Foreground=Brush(color);
+        LocalizedPresentation.SetPreserveOriginal(value,true);
+        Grid.SetColumn(value,2);row.Children.Add(value);
+        return row;
+    }
+
     internal FrameworkElement Review(IReadOnlyList<StreamlineComponentPlanEntry> rows,string game,string runtime,string sdk,string provider,Func<StreamlineComponentPlanEntry,string> provenance,Func<StreamlineComponentPlanEntry,string> signature)
     {
         // The table owns scrolling. Its viewport follows the available body height, not the window size.
         var panel=new Grid();for(var i=0;i<4;i++)panel.RowDefinitions.Add(new(){Height=GridLength.Auto});panel.RowDefinitions.Add(new());
         panel.SetBinding(HeightProperty,new Binding(nameof(ActualHeight)){Source=ContentScroll,Converter=new ReviewHeightConverter()});
         var cards=new UniformGrid {Columns=3,Margin=new Thickness(0,0,0,8)};
-        foreach(var pair in new[]{("Target Game",game),("Runtime Provider",runtime),("Backup Status","Backup planned")}){
+        foreach(var pair in new[]{("Target Game",game),("Runtime Provider",runtime),("Backup Status",BackupCaption(rows))}){
             var body=new StackPanel();var heading=Label(pair.Item1,10);heading.Foreground=Brush("#BD9BEF");heading.Margin=new Thickness(0,0,0,5);body.Children.Add(heading);var value=Label(pair.Item2,12);value.Margin=new Thickness(0);value.FontWeight=FontWeights.SemiBold;body.Children.Add(value);var card=Card(body,12);card.Margin=new Thickness(0,0,cards.Children.Count<2?8:0,0);cards.Children.Add(card);
         }
         panel.Children.Add(cards);var runtimeLine=Label(TechnicalVersionDisplay.Format(sdk)+" · "+TechnicalVersionDisplay.Format(provider),11);runtimeLine.Foreground=Brush("#AAA0BA");runtimeLine.Margin=new Thickness(0,0,0,8);Grid.SetRow(runtimeLine,1);panel.Children.Add(runtimeLine);

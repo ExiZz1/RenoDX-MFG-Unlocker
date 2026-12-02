@@ -15,18 +15,27 @@ public sealed record BackupRestoreFilePreview(string RelativeTargetPath, string 
 }
 public sealed record BackupRestorePreview(string TransactionId, string Status, bool ManifestVerified, bool CanRestore, string Message, IReadOnlyList<BackupRestoreFilePreview> Files);
 public sealed record BackupTransactionInfo(string TransactionId, string Status, DateTimeOffset? CreatedUtc, bool ManifestVerified, bool CanRestore, string Message, IReadOnlyList<BackupRestoreFilePreview> Files);
+internal sealed record BackupTransactionTarget(string Game, string RelativeExecutable);
 
 /// <summary>
 /// Standalone transaction/backup primitive. It is intentionally not connected to the UI or installer.
 /// Callers must provide an explicit allowed root and relative target paths.
 /// </summary>
-public sealed class BackupRestoreService
+public sealed partial class BackupRestoreService
 {
     private const int ManifestFormatVersion = 2;
     private readonly string transactionStoreRoot;
+    private readonly BackupTransactionTarget? recordedTarget;
+    private readonly IProgress<DateTimeOffset>? changed;
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true, PropertyNameCaseInsensitive = false, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow };
 
-    public BackupRestoreService(string transactionStoreRoot) => this.transactionStoreRoot = Path.GetFullPath(transactionStoreRoot);
+    public BackupRestoreService(string transactionStoreRoot) : this(transactionStoreRoot, null) { }
+    internal BackupRestoreService(string transactionStoreRoot, BackupTransactionTarget? target, IProgress<DateTimeOffset>? changed = null)
+    {
+        this.transactionStoreRoot = Path.GetFullPath(transactionStoreRoot);
+        recordedTarget = target;
+        this.changed = changed;
+    }
 
     public Task<BackupTransactionResult> ExecuteAsync(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, CancellationToken cancellationToken = default) =>
         Task.Run(() => Execute(allowedRoot, files, cancellationToken, null, null, null), cancellationToken);
@@ -36,8 +45,8 @@ public sealed class BackupRestoreService
 
     internal Task<BackupTransactionResult> ExecuteAsync(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, Action<int>? beforeApply, Action<int>? afterApply, CancellationToken cancellationToken = default) =>
         Task.Run(() => Execute(allowedRoot, files, cancellationToken, null, beforeApply, afterApply), cancellationToken);
-    internal Task<BackupTransactionResult> ExecuteGuardedAsync(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, Action<int> beforeApply, IProgress<int>? progress, CancellationToken cancellationToken) =>
-        Task.Run(() => Execute(allowedRoot, files, cancellationToken, progress, beforeApply, null), cancellationToken);
+    internal Task<BackupTransactionResult> ExecuteGuardedAsync(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, Action<int> beforeApply, IProgress<int>? progress, CancellationToken cancellationToken, Action<int>? afterApply = null) =>
+        Task.Run(() => Execute(allowedRoot, files, cancellationToken, progress, beforeApply, afterApply), cancellationToken);
 
     public Task<BackupTransactionResult> RestoreAsync(string allowedRoot, string transactionId, CancellationToken cancellationToken = default) =>
         Task.Run(() => Restore(allowedRoot, transactionId, cancellationToken), cancellationToken);
@@ -45,7 +54,7 @@ public sealed class BackupRestoreService
     internal Task<BackupTransactionResult> RestoreSettingsHistoryAsync(string allowedRoot, string transactionId) =>
         Task.Run(() => Restore(allowedRoot, transactionId, CancellationToken.None, guardHistory: true));
 
-    public IReadOnlyList<BackupTransactionInfo> ListTransactions(string allowedRoot)
+    public IReadOnlyList<BackupTransactionInfo> ListTransactions(string allowedRoot, CancellationToken cancellationToken = default)
     {
         var root = ValidateRoot(allowedRoot);
         if (IsSameOrChild(root, transactionStoreRoot) || IsSameOrChild(transactionStoreRoot, root))
@@ -54,15 +63,16 @@ public sealed class BackupRestoreService
         var transactions = new List<BackupTransactionInfo>();
         foreach (var directory in Directory.EnumerateDirectories(transactionStoreRoot, "*", SearchOption.TopDirectoryOnly))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var id = Path.GetFileName(directory);
             if (!Guid.TryParseExact(id, "N", out _)) continue;
             try
             {
-                var preview = PrepareRestore(root, id, CancellationToken.None);
+                var preview = PrepareRestore(root, id, cancellationToken);
                 var created = ReadAndValidateManifest(directory, id).CreatedUtc;
                 transactions.Add(new(id, preview.Status, created, preview.ManifestVerified, preview.CanRestore, preview.Message, preview.Files));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 transactions.Add(new(id, "Invalid", null, false, false, ex.Message, Array.Empty<BackupRestoreFilePreview>()));
             }
@@ -181,6 +191,7 @@ public sealed class BackupRestoreService
             }
             manifest.Status = "Completed";
             SaveManifest(transactionDirectory, manifest);
+            TryRecordTarget(transactionDirectory, manifest);
             return new(id, manifest.Status, transactionDirectory);
         }
         catch (Exception operationError)
@@ -192,6 +203,7 @@ public sealed class BackupRestoreService
                 throw new BackupTransactionException($"Transaction {id} failed ({operationError.Message}) and rollback needs review: {string.Join("; ", rollbackErrors)}", id, operationError);
             throw new BackupTransactionException($"Transaction {id} failed and all earlier changes were rolled back: {operationError.Message}", id, operationError);
         }
+        finally { ReportChange(); }
     }
 
     internal const string NewerHistory = "Restore newer changes to these configuration files first.";
@@ -213,6 +225,7 @@ public sealed class BackupRestoreService
                 alreadyRestoredManifest.Status = "RolledBack";
                 foreach (var entry in alreadyRestoredManifest.Entries) entry.Status = "Restored";
                 SaveManifest(existingDirectory, alreadyRestoredManifest);
+                ReportChange();
                 return new(transactionId, "RolledBack", existingDirectory);
             }
             throw new IOException(plan.Message);
@@ -276,9 +289,16 @@ public sealed class BackupRestoreService
                 ? $"Restore failed and the transaction's installed files were reinstated: {restoreError.Message}"
                 : $"Restore failed and recovery needs review: {string.Join("; ", undoErrors)}", transactionId, restoreError);
         }
+        finally { ReportChange(); }
     }
 
-    private BackupRestorePreview PrepareRestore(string allowedRoot, string transactionId, CancellationToken token)
+    private void ReportChange()
+    {
+        try { changed?.Report(DateTimeOffset.UtcNow); }
+        catch (Exception ex) { System.Diagnostics.Trace.TraceWarning("Transaction observer failed: {0}", ex.GetType().Name); }
+    }
+
+    private (string Directory, TransactionManifest Manifest) ReadBoundManifest(string allowedRoot, string transactionId)
     {
         if (IsSameOrChild(allowedRoot, transactionStoreRoot) || IsSameOrChild(transactionStoreRoot, allowedRoot))
             throw new InvalidDataException("The transaction store and allowed game root must be separate, non-overlapping directories.");
@@ -299,6 +319,36 @@ public sealed class BackupRestoreService
             throw new InvalidDataException("This transaction belongs to a different allowed root; no files were changed.");
         if (manifest.Status is not ("Completed" or "RollbackNeedsReview" or "InProgress" or "RolledBack"))
             throw new InvalidDataException($"Transaction status '{manifest.Status}' is not eligible for restore.");
+
+        return (directory, manifest);
+    }
+
+    internal IReadOnlyList<RecoveryConfigSnapshot> ReadRecoveryConfigurations(string allowedRoot, string transactionId)
+    {
+        var (directory, manifest) = ReadBoundManifest(ValidateRoot(allowedRoot), transactionId);
+        var snapshots = new List<RecoveryConfigSnapshot>();
+        foreach (var entry in manifest.Entries.Where(entry => RecoveryDescription.IsConfig(entry.RelativeTargetPath)))
+        {
+            try
+            {
+                const int limit = 1024 * 1024;
+                var before = entry.HadOriginal
+                    ? ReadVerifiedSnapshot(directory, entry.OriginalBackupPath!, entry.OriginalSha256!, limit)
+                    : Array.Empty<byte>();
+                var after = ReadVerifiedSnapshot(directory, entry.InstalledSnapshotPath, entry.InstalledSha256, limit);
+                snapshots.Add(new(entry.RelativeTargetPath, before, after));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // Omit unavailable summaries. Restore performs its own verification and reports the reason.
+            }
+        }
+        return snapshots;
+    }
+
+    private BackupRestorePreview PrepareRestore(string allowedRoot, string transactionId, CancellationToken token)
+    {
+        var (directory, manifest) = ReadBoundManifest(allowedRoot, transactionId);
 
         var items = new List<BackupRestoreFilePreview>();
         foreach (var entry in manifest.Entries.AsEnumerable().Reverse())
@@ -409,13 +459,21 @@ public sealed class BackupRestoreService
         return manifest;
     }
 
-    private static byte[] ReadVerifiedSnapshot(string transactionDirectory, string relativePath, string expectedHash)
+    private static byte[] ReadVerifiedSnapshot(string transactionDirectory, string relativePath, string expectedHash, int? maxBytes = null)
     {
         ValidateSnapshotPath(relativePath);
         var path = Path.GetFullPath(Path.Combine(transactionDirectory, relativePath.Replace('/', Path.DirectorySeparatorChar)));
         if (!IsChild(transactionDirectory, path)) throw new InvalidDataException("A snapshot path escapes the transaction directory.");
         EnsureNoReparsePoints(transactionDirectory, path, includeLeaf: true);
-        var bytes = File.ReadAllBytes(path);
+        byte[] bytes;
+        if (maxBytes is int limit)
+        {
+            using var stream = File.OpenRead(path);
+            using var reader = new BinaryReader(stream);
+            bytes = reader.ReadBytes(limit + 1);
+            if (bytes.Length > limit) throw new InvalidDataException("Snapshot exceeds the preview limit.");
+        }
+        else bytes = File.ReadAllBytes(path);
         if (Hash(bytes) != expectedHash) throw new InvalidDataException("A transaction backup snapshot does not match its manifest hash.");
         return bytes;
     }

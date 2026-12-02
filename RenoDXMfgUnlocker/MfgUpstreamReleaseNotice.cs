@@ -29,7 +29,7 @@ internal sealed class MfgUpstreamReleaseNotice
         try{
             Safe(path);if(!File.Exists(path))return new();
             var s=JsonSerializer.Deserialize<State>(MfgSettingsCatalogStore.ReadBounded(path,4096));
-            if(s is null||s.Latest is not null&&!MfgSettingsCapabilityCatalog.TryStableVersion(s.Latest,out _)
+            if(s is null||s.Latest is not null&&!MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(s.Latest,out _)
                 ||s.AttemptUtc>clock().AddMinutes(5))return new();
             return s;
         }catch(Exception ex)when(ex is IOException or InvalidDataException or UnauthorizedAccessException or JsonException or ArgumentException){return new();}
@@ -63,13 +63,13 @@ internal sealed class MfgUpstreamReleaseNotice
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(token);timeout.CancelAfter(TimeSpan.FromSeconds(25));
         try{
             var tag=await latest(timeout.Token).ConfigureAwait(false);
-            if(!MfgSettingsCapabilityCatalog.TryStableVersion(tag,out var version))return null;
+            if(!MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(tag,out var version))return null;
             using var lease=Lease();var state=Read();
             if(!state.Enabled||state.AttemptUtc!=attempt)return null;
-            if(state.Latest is {} old&&MfgSettingsCapabilityCatalog.TryStableVersion(old,out var known)&&version<known)return old;
+            if(state.Latest is {} old&&MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(old,out var known)&&version<known)return old;
             Save(state with{Latest=tag});return tag;
         }catch(Exception ex)when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Net.Http.HttpRequestException or OperationCanceledException or JsonException or InvalidOperationException or FormatException or KeyNotFoundException){return null;}
     }
-    internal static bool HasUnreviewedRelease(string? latest,string? reviewed)=>MfgSettingsCapabilityCatalog.TryStableVersion(latest,out var available)
+    internal static bool HasUnreviewedRelease(string? latest,string? reviewed)=>MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(latest,out var available)
         &&(!MfgSettingsCapabilityCatalog.TryStableVersion(reviewed,out var known)||available>known);
 }

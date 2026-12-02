@@ -6,7 +6,7 @@ namespace RenoDXMfgUnlocker;
 public partial class MainWindow
 {
     internal static DataTemplate RestoreTransactionTemplate()=>(DataTemplate)System.Windows.Markup.XamlReader.Parse("""
-        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid Margin="6,5"><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock Text="{Binding Created}" FontSize="12" TextWrapping="Wrap"/><TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="#C9B9FF" FontSize="12" Margin="10,0" TextWrapping="Wrap"/><TextBlock Grid.Column="2" Text="{Binding Availability}" FontSize="12" TextWrapping="Wrap"/><TextBlock Grid.Row="1" Text="{Binding FileCount}" FontSize="11" Foreground="#AAA2B6" Margin="0,5,0,0"/></Grid></DataTemplate>
+        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><Grid Margin="6,5"><Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions><TextBlock Text="{Binding Created}" FontSize="{DynamicResource TypeBody}" TextWrapping="Wrap"/><TextBlock Grid.Column="1" Text="{Binding Status}" Foreground="#C9B9FF" FontSize="{DynamicResource TypeBody}" Margin="10,0" TextWrapping="Wrap"/><TextBlock Grid.Column="2" Text="{Binding Availability}" FontSize="{DynamicResource TypeBody}" TextWrapping="Wrap"/><TextBlock Grid.Row="1" Text="{Binding FileCount}" FontSize="{DynamicResource TypeSecondary}" Foreground="#AAA2B6" Margin="0,5,0,0"/></Grid></DataTemplate>
         """);
     internal static string RestoreSummary(BackupRestorePreview preview, UiLocalization language)
     {
@@ -32,14 +32,16 @@ public partial class MainWindow
     }
     private string profileDetails="";
     private void ProfileDetails_Click(object sender,RoutedEventArgs e)=>CreateInfoDialog("Profile details",ProfileEvidenceContent(profileDetails),780,720).ShowDialog();
-    internal FrameworkElement RestorePreviewContent(BackupRestorePreview preview,string root,Window owner)
+    internal FrameworkElement RestorePreviewContent(BackupRestorePreview preview,string root,Window owner, bool scrollContent = true, bool showStatus = true)
     {
-        var body=new StackPanel();body.Children.Add(ToolText(preview.CanRestore?"Restore available":"Conflict / review",14));
+        var body = new StackPanel();
+        if (showStatus) body.Children.Add(ToolText(preview.CanRestore ? "Restore available" : "Conflict / review", 14));
         var language=LocalizedPresentation.Language;
         var rows=preview.Files.Select(file=>(new[]{file.RelativeTargetPath,language.Lookup(file.Action),language.Lookup(file.CurrentStatus),file.OriginalBackupVerified?"Verified SHA-256":"See Details","Details"},(Action)(()=>ShowComponentDetails(file.RelativeTargetPath,$"Transaction: {preview.TransactionId}\nTarget: {Path.Combine(root,file.RelativeTargetPath)}\nAction: {language.Lookup(file.Action)}\n{language.Lookup(file.CurrentStatus)}\n{language.Translate(file.Message)}",owner))));
         body.Children.Add(CompactTable(["File / Component","Action","Destination state","Backup integrity","Details"],rows,singleLineDetails:true));
         var technical=new Button {Content="Transaction Details",HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,8,0,0)};
         technical.Click+=(_,_)=>ShowComponentDetails("Transaction Details",$"Transaction: {preview.TransactionId}\nStatus: {RestoreStatus(preview.Status,language)}\n{RestoreSummary(preview,language)}\n"+language.Lookup(preview.ManifestVerified?"Manifest HMAC verified.":"Manifest is NOT verified."),owner);body.Children.Add(technical);
+        if (!scrollContent) return body;
         var scroll=new ScrollViewer {Content=body,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};scroll.Resources.Add(typeof(ScrollBar),FindResource("PremiumScrollBar"));return scroll;
     }
     private void ShowIntelSdkReleaseDetails(IntelSdkAsset asset)

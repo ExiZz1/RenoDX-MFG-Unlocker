@@ -28,6 +28,15 @@ internal static class MfgSettingsCapabilityCatalog
         parsed=new(numeric.Major,numeric.Minor,numeric.Build,Math.Max(0,numeric.Revision));return true;
     }
     internal static bool Supports(string? version,Rule rule)=>TryStableVersion(version,out var parsed)&&parsed>=rule.Minimum&&!rule.Exclusions.Any(e=>parsed>=e.From&&(e.Until is null||parsed<e.Until));
+    // Release metadata display only. Source, binary and approval binding use their existing exact identities.
+    internal static bool TryOfficialReleaseVersion(string? tag,out Version parsed)
+    {
+        parsed=new(0,0,0,0);
+        if(tag is null||tag.Length>64||!System.Text.RegularExpressions.Regex.IsMatch(tag,
+            @"\Av?(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2,3}\z",
+            System.Text.RegularExpressions.RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(50)))return false;
+        return TryStableVersion(tag[0]=='v'?tag[1..]:tag,out parsed);
+    }
     internal static bool Supports(string? version,Feature feature)=>Rules.TryGetValue(feature,out var rule)&&Supports(version,rule);
     internal static Schema? Find(string? version){
         if(!TryStableVersion(version,out _))return null;
@@ -37,6 +46,7 @@ internal static class MfgSettingsCapabilityCatalog
             Has(Feature.MainSettings),Has(Feature.XeFgSettings),Has(Feature.GenerationMethods),Has(Feature.IntelD3D12),Has(Feature.Vulkan),Has(Feature.NativeLog));
     }
     internal static bool SupportsGenerationMethods(string? version)=>Find(version) is {XeFg:true,GenerationMethods:true};
+    internal static bool UsesXeMfgDlssGName(string? version)=>TryStableVersion(version,out var parsed)&&parsed>=new Version(1,10,0,0);
     internal static bool Displays17Keys(string? version)=>Supports(version,Feature.Rtx50Settings);
     internal static bool CanWrite(string? version,bool xeFg)=>Find(version) is {} schema&&(xeFg?schema.XeFg:schema.Main);
 }

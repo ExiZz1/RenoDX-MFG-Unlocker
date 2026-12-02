@@ -37,7 +37,7 @@ internal sealed class MfgSettingChoiceDisplay(MfgUnlockSettingChoice choice,UiLo
 {
     public string Value=>choice.Value;
     // If label IS the configuration token (e.g. ready, buffer), retain it verbatim.
-    public string Label=>choice.Label==choice.Value?choice.Label:language.Lookup(choice.Label);
+    public string Label=>choice.IsOriginal ? choice.Label : choice.Label==choice.Value?choice.Label:language.Lookup(choice.Label);
     internal void RefreshLanguage()=>PropertyChanged?.Invoke(this,new(nameof(Label)));
     public event PropertyChangedEventHandler? PropertyChanged;
 }
@@ -87,11 +87,12 @@ public sealed class MfgSettingsStrings(UiLocalization language):INotifyPropertyC
         ["Import"]="Import signed RenoDX catalog",["Check"]="Check signed RenoDX catalog",["CheckUpstream"]="Analyze official addon source",["UpstreamDetails"]="Official addon source — discoveries",["Cancel"]="Cancel",["ConfigDetails"]="Configuration details",
         ["UpstreamTitle"]="Official addon source",["UpstreamHint"]="Find new settings in Mateus Jorge’s source code. Analysis and approval are always manual.",["SignedTitle"]="Signed RenoDX catalog (fallback)",["SignedHint"]="Owner-reviewed definitions for settings the source analyzer cannot safely recognize.",
         ["General"]="General",["Advanced"]="Advanced",["Other"]="Other",["Unknown"]="Unknown settings — read-only",
+        ["ProfilesTitle"]="MFG profiles",["HistoryTitle"]="MFG settings history",["VerifiedProfileInspector"]="Verified Profile Inspector",
         ["UnknownDescription"]="Unknown keys are preserved. Their type, defaults and compatibility are not inferred.",
         ["Saved"]="SAVED VALUE",["New"]="NEW VALUE",["Restart"]="Changes apply after restarting the game.",["Details"]="Details",
         ["ReadOnly"]="Read-only. See the configuration status for the reason.",["Invalid"]="Invalid value. Use the catalog type and range.",
         ["Activity"]="Runtime activity is separate from saved settings.",["Diagnostics"]="Runtime Diagnostics",["Reload"]="Reload",
-        ["Discard"]="Discard changes",["Save"]="Save settings",["SaveTooltip"]="Only settings for the confirmed installed addon version can be changed."
+        ["Preview"]="Adaptive6.PreviewTitle",["Discard"]="Discard changes",["Save"]="Save settings",["SaveTooltip"]="Only settings for the confirmed installed addon version can be changed."
     };
     public string this[string key]=>language.Lookup(Keys[key]);
     internal static IReadOnlyDictionary<string,string> ResourceKeys=>Keys;

@@ -98,6 +98,16 @@ internal static class Alpha6Checks
         var tx=f.Apply(plan);Check(tx.InstalledFiles.Count==selected.Length&&selected.All(n=>Hash(Path.Combine(f.Root,n))==Component(n).Sha256),"Individual Add scope/hash wrong");
         Check(!File.Exists(Path.Combine(f.Root,"nvngx_dlssg.dll")),"Unselected provider auto-installed");f.Backup.RestoreAsync(f.Root,tx.Transaction.TransactionId).GetAwaiter().GetResult();Check(Directory.GetFiles(f.Root).SequenceEqual(new[]{f.Exe}),"Restore failed to remove owned Add");
     }
+    internal static void AdaptiveInventoryPreview()
+    {
+        var f=Create();var nested=Path.Combine(f.Root,"arbitrary","plugin","sl.common.dll");Directory.CreateDirectory(Path.GetDirectoryName(nested)!);
+        File.Copy(Component("sl.common.dll").SourcePath,nested);var original=Hash(nested);
+        var plan=f.Preview("sl.common.dll");var row=plan.Entries.Single();
+        Check(plan.Inventory?.Named("sl.common.dll").Count==1&&row.Action=="New file"&&row.ExistingVersion=="Not found in target"
+            &&plan.Warnings.Any(w=>w.StartsWith("Found outside the target:",StringComparison.Ordinal)),"Nested copy misleadingly absent or selected for replacement.");
+        var applied=f.Apply(plan);f.Backup.RestoreAsync(f.Root,applied.Transaction.TransactionId).GetAwaiter().GetResult();
+        Check(Hash(nested)==original&&!File.Exists(Path.Combine(f.Root,"sl.common.dll")),"Apply/Restore widened its target scope.");
+    }
     private static string Legacy(){var p=Environment.GetEnvironmentVariable("RENODX_TEST_SIGNED_PROVIDER_LEGACY");if(p is null||!File.Exists(p))throw new SkipCheckException("Genuine signed legacy provider fixture required for Replace");return p;}
     private static void Mixed()
     {

@@ -7,7 +7,7 @@ namespace RenoDXMfgUnlocker;
 public partial class MainWindow
 {
     private readonly IntelSdkCatalogClient intelSdkCatalog=new(Http);
-    private readonly IntelSdkPackageService intelSdkPackages=new(http:Http);
+    private readonly IntelSdkPackageService intelSdkPackages;
     private bool intelSdkBusy,intelSdkLoaded;
     private CancellationTokenSource? intelSdkCancellation;
     private IntelSdkStage? selectedIntelStage;
@@ -40,7 +40,7 @@ public partial class MainWindow
                 var download=await intelSdkPackages.DownloadAsync(row.Asset,new Progress<StreamlineDownloadProgress>(p=>{IntelSdkView.StatusText.Text="Downloading Intel SDK · "+p.BytesReceived.ToString("N0")+" / "+row.Asset.Size.ToString("N0")+" bytes";IntelSdkView.Progress.IsIndeterminate=false;IntelSdkView.Progress.Value=100d*p.BytesReceived/row.Asset.Size;}),token);
                 if(!download.OfficialDigestVerified){selectedIntelUnverifiedArchive=download;RenderIntelPanel();IntelSdkView.StatusText.Text="Official digest unavailable. Archive downloaded as Unverified; staging is blocked.";return;}
                 IntelSdkView.StatusText.Text="Checking Intel SDK and staging allowed files…";IntelSdkView.Progress.IsIndeterminate=true;
-                selectedIntelStage=await intelSdkPackages.StageAsync(row.Asset,token);
+                selectedIntelStage=await intelSdkPackages.StageAsync(row.Asset,token);await PrelaunchPackageObservation.IntelAsync(intelSdkPackages,row.Asset,token);
                 if(selectedIntelStage.CatalogCompatible){await intelSdkPackages.PrepareCompatibleAsync(selectedIntelStage,token);intelCompatiblePrepared=true;}
                 ShowIntelStage(selectedIntelStage);IntelSdkView.StatusText.Text="Intel SDK prepared outside the game. No installation was performed.";
             });

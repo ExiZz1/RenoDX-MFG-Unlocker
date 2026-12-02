@@ -24,37 +24,129 @@ public partial class MainWindow
         if(mfgSettingsExePath is null)return;
         foreach(var row in mfgSettingRows.Concat(xeMfgSettingRows))settingsExpansion[mfgSettingsExePath+"|"+row.Definition.Key]=row.IsExpanded;
     }
-    internal Window CreateInfoDialog(string title,UIElement body,double width=760,double maximumHeight=680,Window? owner=null)
+    internal Window CreateInfoDialog(string title,UIElement body,double width=760,double maximumHeight=680,
+        Window? owner=null, string? primaryAction = null, bool primaryActionEnabled = true)
     {
         var work=DesktopWindowLayout.WorkArea(owner??this);
         var window=new Window {Title=title,Owner=owner??this,WindowStartupLocation=WindowStartupLocation.CenterOwner,WindowStyle=WindowStyle.None,AllowsTransparency=true,Background=Brushes.Transparent,Foreground=(Brush)FindResource("Text"),ResizeMode=ResizeMode.NoResize,SizeToContent=SizeToContent.Height,Width=Math.Max(1,Math.Min(width,work.Width-32)),MaxHeight=Math.Max(1,Math.Min(maximumHeight,work.Height-32)),ShowInTaskbar=false,Icon=Icon};
-        var layout=new Grid();layout.RowDefinitions.Add(new(){Height=GridLength.Auto});layout.RowDefinitions.Add(new(){Height=GridLength.Auto});layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        window.SetResourceReference(FontFamilyProperty, "InterfaceFont");
+        window.SetResourceReference(FontSizeProperty, "TypeBody");
+        var layout=new Grid();layout.RowDefinitions.Add(new(){Height=GridLength.Auto});layout.RowDefinitions.Add(new(){Height=primaryAction is null ? GridLength.Auto : new GridLength(1, GridUnitType.Star)});layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
         var header=new StackPanel {Orientation=Orientation.Horizontal,Margin=new Thickness(0,0,0,16)};
         header.Children.Add(new Image {Source=new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/RenoDX.png")),Width=30,Height=30,Margin=new Thickness(0,0,12,0)});
-        header.Children.Add(new TextBlock {Text=title,FontSize=20,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,MaxWidth=Math.Max(80,window.Width-112)});
+        header.Children.Add(new TextBlock {Text=title,FontWeight=FontWeights.SemiBold,VerticalAlignment=VerticalAlignment.Center,TextWrapping=TextWrapping.Wrap,MaxWidth=Math.Max(80,window.Width-112)}.WithType(20));
         header.MouseLeftButtonDown+=(_,e)=>{if(e.LeftButton==MouseButtonState.Pressed)window.DragMove();};layout.Children.Add(header);
         var scroll=new ScrollViewer {Content=body,MaxHeight=Math.Max(60,window.MaxHeight-150),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};scroll.Resources.Add(typeof(ScrollBar),FindResource("PremiumScrollBar"));Grid.SetRow(scroll,1);layout.Children.Add(scroll);
-        var close=new Button {Content="Close",MinWidth=100,Padding=new Thickness(18,9,18,9),HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,16,0,0),Background=SetupWizardView.Brush("#493064"),BorderBrush=SetupWizardView.Brush("#8963B8")};close.Click+=(_,_)=>window.Close();Grid.SetRow(close,2);layout.Children.Add(close);
+        var close=new Button {Content="Close",MinWidth=100,Padding=new Thickness(18,9,18,9),HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,16,0,0),Background=SetupWizardView.Brush("#493064"),BorderBrush=SetupWizardView.Brush("#8963B8")};close.Click+=(_,_)=>window.Close();
+        if (primaryAction is null)
+        {
+            Grid.SetRow(close, 2);
+            layout.Children.Add(close);
+        }
+        else
+        {
+            var footer = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+            var action = new Button { Content = primaryAction, IsEnabled = primaryActionEnabled,
+                Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 4, 8, 0) };
+            action.Click += (_, _) => window.DialogResult = true;
+            close.Margin = new Thickness(0, 4, 0, 0);
+            footer.Children.Add(action);
+            footer.Children.Add(close);
+            Grid.SetRow(footer, 2);
+            layout.Children.Add(footer);
+        }
         window.Content=new Border {Child=layout,Background=SetupWizardView.Brush("#15151E"),BorderBrush=SetupWizardView.Brush("#514065"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(16),Padding=new Thickness(22)};
         window.PreviewKeyDown+=(_,e)=>{if(e.Key==Key.Escape){e.Handled=true;window.Close();}};window.Loaded+=(_,_)=>close.Focus();return window;
     }
-    internal Window CreateLanguageDialog()
+    internal Window CreateLanguageDialog() => CreateInfoDialog("Application settings", BuildPreferencesContent(includeUpdater: false), 600, 680);
+
+    private FrameworkElement BuildPreferencesContent(bool includeUpdater = true)
     {
-        var body=new StackPanel();body.Children.Add(ToolText("Language",14));var choices=new System.Windows.Controls.Primitives.UniformGrid {Columns=2,Margin=new Thickness(0,8,0,8)};
-        foreach(var (culture,index) in UiLocalization.Cultures.Select((c,i)=>(c,i))){
-            var choice=new Button {Content=UiLocalization.LanguageNames[index],Tag=culture,Padding=new Thickness(14,14,14,14),Margin=new Thickness(0,0,index%2==0?8:0,8),MinHeight=46};LocalizedPresentation.SetPreserveOriginal(choice,true);StyleLanguageChoice(choice,culture==LocalizedPresentation.Language.CultureName);
-            choice.Click+=(_,_)=>{if(LanguageChangeBlocked){ShowThemeDialog("Application settings","Finish the active operation before changing language.");return;}try{LocalizedPresentation.Language.SetCulture(culture);foreach(var item in choices.Children.OfType<Button>())StyleLanguageChoice(item,(string)item.Tag==culture);}catch(Exception ex)when(ex is System.IO.IOException or UnauthorizedAccessException){ShowThemeDialog("Application settings",ex.Message,true);}};choices.Children.Add(choice);
+        var layout = new StackPanel();
+
+        var languagePanel = new StackPanel();
+        languagePanel.Children.Add(PageSectionHeading("Language", "Icon_language"));
+        languagePanel.Children.Add(ToolText("Language changes apply immediately and do not change game settings."));
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 6, 0, 0) };
+        foreach (var (culture, index) in UiLocalization.Cultures.Select((culture, index) => (culture, index)))
+        {
+            var choice = new Button { Content = UiLocalization.LanguageNames[index], Tag = culture,
+                Padding = new Thickness(9, 6, 9, 6), MinHeight = 34,
+                Margin = new Thickness(0, 0, index % 2 == 0 ? 6 : 0, 6) };
+            LocalizedPresentation.SetPreserveOriginal(choice, true);
+            StyleLanguageChoice(choice, culture == LocalizedPresentation.Language.CultureName);
+            choice.Click += (_, _) =>
+            {
+                if (LanguageChangeBlocked)
+                {
+                    ShowThemeDialog("Application settings", "Finish the active operation before changing language.");
+                    return;
+                }
+                try
+                {
+                    LocalizedPresentation.Language.SetCulture(culture);
+                    foreach (var item in choices.Children.OfType<Button>())
+                        StyleLanguageChoice(item, (string)item.Tag == culture);
+                }
+                catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+                {
+                    ShowThemeDialog("Application settings", ex.Message, true);
+                }
+            };
+            choices.Children.Add(choice);
         }
-        body.Children.Add(choices);body.Children.Add(ToolText("Language changes apply immediately and do not change game settings."));
-        body.Children.Add(ToolText("Official addon source",14));
-        var upstreamAutomatic=new CheckBox{Content="Notify about official addon releases (at most once per 24 hours)",IsChecked=upstreamReleaseNotice.Read().Enabled,Margin=new Thickness(0,6,0,10)};
-        upstreamAutomatic.Click+=(_,_)=>{try{upstreamReleaseNotice.SetEnabled(upstreamAutomatic.IsChecked==true);if(upstreamAutomatic.IsChecked==true)_=CheckUpstreamReleaseNoticeAsync();else{latestUpstreamNotice=null;RenderUpstreamReleaseNotice();}}catch(Exception ex)when(ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException){upstreamAutomatic.IsChecked=upstreamReleaseNotice.Read().Enabled;ShowThemeDialog("Official addon source",ex.Message,true);}};
-        body.Children.Add(upstreamAutomatic);body.Children.Add(ToolText("Metadata only. Source analysis, approval and INI changes always require your action."));
-        body.Children.Add(ToolText("Application updates",14));
-        var automatic=new CheckBox{Content="Check for stable updates at launch",IsChecked=applicationPreferences.CheckUpdatesAtLaunch,Margin=new Thickness(0,6,0,10)};
-        automatic.Click+=(_,_)=>{try{applicationPreferences.SetUpdateCheck(automatic.IsChecked==true);}catch(Exception ex)when(ex is System.IO.IOException or UnauthorizedAccessException){automatic.IsChecked=applicationPreferences.CheckUpdatesAtLaunch;ShowThemeDialog("Application updates",ex.Message,true);}};
-        body.Children.Add(automatic);var update=new Button{Content="Check for Updates",HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(12,8,12,8)};
-        var dialog=CreateInfoDialog("Application settings",body,600,680);update.Click+=(_,_)=>ShowApplicationUpdates(dialog);body.Children.Add(update);return dialog;
+        choices.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged) choices.Columns = e.NewSize.Width >= 800 ? 4 : 2;
+        };
+        languagePanel.Children.Add(choices);
+        var languageCard = PageSurface(languagePanel);
+        languageCard.SetResourceReference(MarginProperty, "DensitySectionGap");
+        layout.Children.Add(languageCard);
+        layout.Children.Add(BuildAppearanceCard());
+
+        var updatesPanel = new StackPanel();
+        updatesPanel.Children.Add(PageSectionHeading("Application updates", "Icon_install"));
+        var automatic = new CheckBox { Content = "Check for stable updates at launch",
+            IsChecked = applicationPreferences.CheckUpdatesAtLaunch, Margin = new Thickness(0, 3, 0, 5) };
+        automatic.Click += (_, _) =>
+        {
+            try { applicationPreferences.SetUpdateCheck(automatic.IsChecked == true); }
+            catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+            {
+                automatic.IsChecked = applicationPreferences.CheckUpdatesAtLaunch;
+                ShowThemeDialog("Application settings", ex.Message, true);
+            }
+        };
+        updatesPanel.Children.Add(automatic);
+        updatesPanel.Children.Add(ToolText("Update checks look for newer Stable releases. Installation requires your confirmation."));
+        if (includeUpdater) updatesPanel.Children.Add(GetApplicationUpdateView());
+        var updates = PageSurface(updatesPanel);
+        updates.SetResourceReference(MarginProperty, "DensitySectionGap");
+        layout.Children.Add(updates);
+
+        var upstreamPanel = new StackPanel();
+        upstreamPanel.Children.Add(PageSectionHeading("Official upstream notifications", "Icon_sources"));
+        var upstreamAutomatic = new CheckBox { Content = "Notify about official addon releases (at most once per 24 hours)",
+            IsChecked = upstreamReleaseNotice.Read().Enabled, Margin = new Thickness(0, 3, 0, 5) };
+        upstreamAutomatic.Click += (_, _) =>
+        {
+            try
+            {
+                upstreamReleaseNotice.SetEnabled(upstreamAutomatic.IsChecked == true);
+                if (upstreamAutomatic.IsChecked == true) _ = CheckUpstreamReleaseNoticeAsync();
+                else { latestUpstreamNotice = null; RenderUpstreamReleaseNotice(); }
+            }
+            catch (Exception ex) when (ex is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException)
+            {
+                upstreamAutomatic.IsChecked = upstreamReleaseNotice.Read().Enabled;
+                ShowThemeDialog("Official addon source", ex.Message, true);
+            }
+        };
+        upstreamPanel.Children.Add(upstreamAutomatic);
+        upstreamPanel.Children.Add(ToolText("Notifications announce new addon releases. Source analysis and installation are separate actions."));
+        layout.Children.Add(PageSurface(upstreamPanel));
+        return layout;
     }
     internal FrameworkElement ComponentDetailsContent(string text)
     {

@@ -136,7 +136,7 @@ internal static class Stable130Checks
     private static void Xmx()
     {
         using var f=new Fixture();var path=Path.Combine(f.Root,"MFGAdaUnlock.ini");File.WriteAllText(path,"[Backend]\nSelected=DLSSG\n[DLSSG]\nXmxGenerator=1\n");
-        foreach(var v in new[]{"1.8.0","1.8.2","1.8.3","1.8.4","2.0.0"}){
+        foreach(var v in new[]{"1.8.0","1.8.2","1.8.3","1.8.4","1.9.0"}){
             var s=new MfgUnlockSettingsService(true).Load(path,f.Root,v);var values=s.Settings.ToDictionary(x=>x.Definition.Key,x=>(string?)x.EffectiveValue);var info=GenerationMethodPresenter.Describe(s,values)!;
             Check(info.ContextWarning==(Version.Parse(v)>=new Version(1,8,3)?GenerationMethodPresentation.DynamicXmxWarning:GenerationMethodPresentation.SelectedXmxWarning),"Wrong XMX capability warning: "+v);
             Check(!info.Pending&&info.SelectedXmx&&info.SavedXmx,"Mapping/saved semantics changed");

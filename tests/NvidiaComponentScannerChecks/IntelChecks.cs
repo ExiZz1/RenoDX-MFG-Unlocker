@@ -20,6 +20,7 @@ internal static class IntelChecks
         yield return ("Intel preserves backup copies and unrelated files", Backups);
         yield return ("Intel cancellation during apply rolls back all completed writes", CancelApply);
         yield return ("rc9 Intel unknown target DLL version blocks all writes", UnknownTarget);
+        yield return ("rc4 Intel installs beside a nested Unreal EXE and preserves root and plugin copies", NestedUnreal);
     }
     private static string Temp()=>Path.Combine(AppContext.BaseDirectory,"RenoDX-Intel-Checks",Guid.NewGuid().ToString("N"));
     private static string Fixtures()=>Environment.GetEnvironmentVariable("RENODX_TEST_INTEL_CACHE") is { } p && Directory.Exists(p)?p:throw new IntelFixtureUnavailableException();
@@ -122,6 +123,36 @@ internal static class IntelChecks
         var f=Create();var path=Path.Combine(f.Root,"libxell.dll");File.WriteAllText(path,"unidentifiable original");
         var service=new IntelRuntimeService(Path.GetDirectoryName(f.Package.DirectoryPath)!,null,p=>Path.GetExtension(p)==".addon64"?"1.7.0.0":"",_=>false);
         Refuses(()=>service.PreviewAsync(f.Package,f.Root,f.Exe,f.Root,true).GetAwaiter().GetResult());Check(File.ReadAllText(path)=="unidentifiable original"&&!File.Exists(Path.Combine(f.Root,"libxess_fg.dll")),"Unknown target caused a partial write");
+    }
+    private static void NestedUnreal()
+    {
+        var f=Create();
+        var live=Path.Combine(f.Root,"Project","Binaries","Win64");
+        var plugin=Path.Combine(f.Root,"Project","Plugins","XeSS","Binaries","ThirdParty","Win64");
+        Directory.CreateDirectory(live);Directory.CreateDirectory(plugin);
+        var exe=Path.Combine(live,"Project-Win64-Shipping.exe");
+        File.Move(f.Exe,exe);
+        File.Move(Path.Combine(f.Root,"renodx-mfgunlock.addon64"),Path.Combine(live,"renodx-mfgunlock.addon64"));
+        var compatible=Path.Combine(plugin,"libxess_fg.dll");var divergent=Path.Combine(f.Root,"libxell.dll");
+        File.Copy(Path.Combine(Fixtures(),"libxess_fg.dll"),compatible);
+        File.WriteAllText(divergent,"different runtime copy");
+        var marker=Path.Combine(live,"third-party.txt");File.WriteAllText(marker,"preserve");
+        var service=new IntelRuntimeService(Path.GetDirectoryName(f.Package.DirectoryPath)!,null,_=>"1.10.0.0",_=>false);
+        Refuses(()=>service.PreviewAsync(f.Package,f.Root,exe,f.Root,true).GetAwaiter().GetResult());
+        Refuses(()=>service.PreviewAsync(f.Package,f.Root,exe,plugin,true).GetAwaiter().GetResult());
+        var plan=service.PreviewAsync(f.Package,f.Root,exe,live,true).GetAwaiter().GetResult();
+        Check(plan.Entries.Count==4&&plan.Entries.All(r=>r.Action=="New file"&&Path.GetDirectoryName(r.TargetPath)==live),"Preview targeted a discovered copy.");
+        var backup=new BackupRestoreService(f.Store);
+        using var cancel=new CancellationTokenSource();
+        Refuses(()=>service.InstallAsync(f.Package,plan,true,backup,new CancelProgress(cancel),cancel.Token).GetAwaiter().GetResult());
+        Check(backup.ListTransactions(f.Root).Single().Status=="RolledBack"&&plan.Entries.All(r=>!File.Exists(r.TargetPath)),"Cancellation left deployed files.");
+        var tx=service.InstallAsync(f.Package,plan,true,backup).GetAwaiter().GetResult()!;
+        Check(backup.PreviewRestore(f.Root,tx.TransactionId).ManifestVerified,"Intel transaction has no authenticated manifest.");
+        var repeated=service.PreviewAsync(f.Package,f.Root,exe,live,true).GetAwaiter().GetResult();
+        Check(service.InstallAsync(f.Package,repeated,true,backup).GetAwaiter().GetResult() is null,"Identical Intel runtime generated writes.");
+        backup.RestoreAsync(f.Root,tx.TransactionId).GetAwaiter().GetResult();
+        Check(plan.Entries.All(r=>!File.Exists(r.TargetPath))&&File.ReadAllText(marker)=="preserve"&&File.ReadAllText(divergent)=="different runtime copy","Restore modified an unrelated file.");
+        service.VerifyFileAsync(compatible,IntelRuntimeService.Assets[0]).GetAwaiter().GetResult();
     }
     private sealed class CancelProgress(CancellationTokenSource cancel):IProgress<int>{public void Report(int value){if(value>0)cancel.Cancel();}}
     private static void CancelApply()

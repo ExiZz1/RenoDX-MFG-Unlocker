@@ -35,7 +35,10 @@ internal sealed record ApplicationVersion(BigInteger Major,BigInteger Minor,BigI
 
 internal sealed record ApplicationRelease(string Tag,string Title,string Notes,DateTimeOffset Published,string ReleaseUrl,string? AssetName,string? DownloadUrl,long Size,string? Sha256,ApplicationMetadataAsset? Manifest=null,ApplicationMetadataAsset? Signature=null);
 internal sealed record ApplicationMetadataAsset(string Name,string Url,long Size);
-internal sealed record ApplicationUpdateCheck(ApplicationRelease? Latest,bool UpdateAvailable);
+internal sealed record ApplicationUpdateCheck(ApplicationRelease? Latest, bool UpdateAvailable)
+{
+    internal DateTimeOffset? CheckedAt { get; init; }
+}
 
 /// <summary>Download-only. No executable launch, extraction, installation or GitHub credentials.</summary>
 internal sealed class ApplicationUpdateService:IDisposable
@@ -109,7 +112,7 @@ internal sealed class ApplicationUpdateService:IDisposable
         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);deadline.CancelAfter(TimeSpan.FromSeconds(45));token=deadline.Token;
         await checks.WaitAsync(token).ConfigureAwait(false);
         try {
-            if(!force&&DateTimeOffset.UtcNow-checkedAt<TimeSpan.FromHours(1))return Evaluate(installed,cached);
+            if(!force&&DateTimeOffset.UtcNow-checkedAt<TimeSpan.FromHours(1))return Evaluate(installed, cached) with { CheckedAt = checkedAt };
             var releases=new List<ApplicationRelease>();
             for(var page=1;page<=5;page++) {
                 using var request=Request(new Uri(ApiRoot+"/releases?per_page=100&page="+page));
@@ -122,7 +125,7 @@ internal sealed class ApplicationUpdateService:IDisposable
                 if(page==5)throw new InvalidDataException("Release listing exceeds review limit.");
             }
             cached=releases.OrderByDescending(r=>ApplicationVersion.Parse(r.Tag)).FirstOrDefault();checkedAt=DateTimeOffset.UtcNow;
-            return Evaluate(installed,cached);
+            return Evaluate(installed, cached) with { CheckedAt = checkedAt };
         }finally{checks.Release();}
     }
     internal async Task<string> DownloadAsync(ApplicationRelease release,string directory,IProgress<StreamlineDownloadProgress>? progress=null,CancellationToken token=default) {

@@ -104,7 +104,7 @@ internal static class Dev4UpstreamChecks
         Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Commit="main"}));Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Tag="1.8.2-preview"}));
         var files=new Dictionary<string,string>(Snapshot().Files){{"../evil.cpp","text"}};Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Files=files}));
         Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Files=new(){{MfgUpstreamSettingsAnalyzer.OptionPath,new string('x',512*1024+1)}}}));
-        Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Files=Enumerable.Range(0,257).ToDictionary(i=>MfgUpstreamSettingsAnalyzer.Prefix+"f"+i+".hpp",_=>"x")}));
+        Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot() with{Files=Enumerable.Range(0,MfgUpstreamSettingsAnalyzer.MaximumSourceFiles+1).ToDictionary(i=>MfgUpstreamSettingsAnalyzer.Prefix+"f"+i+".hpp",_=>"x")}));
         using var cancelled=new CancellationTokenSource();cancelled.Cancel();Reject(()=>MfgUpstreamSettingsAnalyzer.Analyze(Snapshot(),cancelled.Token));
     }
     private static void Protected()
@@ -191,13 +191,13 @@ internal static class Dev4UpstreamChecks
             if(variant=="missing")return new(HttpStatusCode.NotFound);
             if(uri.Host=="codeload.github.com")return new(HttpStatusCode.OK){Content=new ByteArrayContent(zip)};
             object data=uri.AbsolutePath.Contains("releases/")?new{tag_name=variant=="tag"?"1.8.1":"1.8.2",draft=false,prerelease=false,html_url="https://github.com/mavismmg/MFGAdaUnlock-RenoDx/releases/tag/1.8.2"}
-                :uri.AbsolutePath.Contains("git/trees")?new{truncated=variant=="truncated",tree=source.Files.Select(p=>new{path=p.Key,type="blob",mode="100644",size=Encoding.UTF8.GetByteCount(p.Value),sha=blobs[p.Key]}).ToArray()}
+                :uri.AbsolutePath.Contains("git/trees")?new{sha=variant=="tree-sha"?new string('f',40):tree,truncated=variant=="truncated",tree=source.Files.Select(p=>new{path=p.Key,type="blob",mode="100644",size=Encoding.UTF8.GetByteCount(p.Value),sha=blobs[p.Key]}).ToArray()}
                 :new{sha,commit=new{tree=new{sha=tree}}};
             return new(HttpStatusCode.OK){Content=new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(data))};
         }
-        foreach(var variant in new[]{"ok","redirect","missing","tag","truncated"}){
+        foreach(var variant in new[]{"ok","redirect","missing","tag","truncated","tree-sha"}){
             using var http=new HttpClient(new MockHandler(r=>Response(r,variant)));using var client=new MfgUpstreamSettingsClient(http);
-            if(variant=="ok"){Check(client.LatestStableAsync().GetAwaiter().GetResult()=="1.8.2","Latest release not read");Check(client.FetchAsync("1.8.2.0").GetAwaiter().GetResult().Commit==sha,"Valid official metadata rejected");}else{Reject(()=>client.FetchAsync("1.8.2").GetAwaiter().GetResult());if(variant!="truncated")Reject(()=>client.LatestStableAsync().GetAwaiter().GetResult());}
+            if(variant=="ok"){Check(client.LatestStableAsync().GetAwaiter().GetResult()=="1.8.2","Latest release not read");Check(client.FetchAsync("1.8.2.0").GetAwaiter().GetResult().Commit==sha,"Valid official metadata rejected");}else{Reject(()=>client.FetchAsync("1.8.2").GetAwaiter().GetResult());if(variant is not ("truncated" or "tree-sha"))Reject(()=>client.LatestStableAsync().GetAwaiter().GetResult());}
         }
         using var h=new HttpClient(new MockHandler(r=>Response(r,"ok")));using var c=new MfgUpstreamSettingsClient(h);using var cancelled=new CancellationTokenSource();cancelled.Cancel();Reject(()=>c.FetchAsync("1.8.2",cancelled.Token).GetAwaiter().GetResult());Reject(()=>c.FetchAsync("1.8.2-preview").GetAwaiter().GetResult());
         foreach(var declared in new[]{true,false}){

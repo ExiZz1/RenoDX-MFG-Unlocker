@@ -22,7 +22,8 @@ namespace RenoDXMfgUnlocker;
 
 public partial class MainWindow : Window
 {
-    private readonly ApplicationPreferences applicationPreferences = new();
+    private readonly string localDataRoot;
+    private readonly ApplicationPreferences applicationPreferences;
     private const string Repo = "mavismmg/MFGAdaUnlock-RenoDx";
     private static readonly HttpClient Http = CreateHttp();
     private readonly ObservableCollection<Game> games = [];
@@ -32,7 +33,7 @@ public partial class MainWindow : Window
     private readonly NvidiaComponentScanner nvidiaComponentScanner = new();
     private readonly GameCompatibilityEvaluator gameCompatibilityEvaluator = new(new BuiltInGameCompatibilityProfileCatalog());
     private readonly StreamlineReleaseApiClient streamlineApi = new(Http);
-    private readonly StreamlineDownloadService streamlineDownloads = new();
+    private readonly StreamlineDownloadService streamlineDownloads;
     private readonly StreamlineLocalArchiveValidator streamlineLocalArchiveValidator;
     private readonly StreamlineArchiveStager streamlineStager = new();
     private readonly StreamlineStagingEvidenceService streamlineEvidenceService = new();
@@ -65,15 +66,28 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<MfgUnlockSettingRow> xeMfgSettingRows = [];
     private readonly List<MfgSettingsDocument> mfgSettingsDocuments = [];
     private sealed record MfgSettingsDocument(MfgUnlockSettingsService Service,MfgUnlockSettingsSnapshot Snapshot,ObservableCollection<MfgUnlockSettingRow> Rows);
-    private bool AnyFileOperationBusy=>reshadeBusy||reshadeSession.BlocksChanges||wizardOperationBusy||mfgSettingsBusy||addonInstallBusy||installOperationCancellation is not null;
+    private bool AnyFileOperationBusy=>applicationUpdateView?.Installing == true || recoveryBusy||reshadeBusy||reshadeSession.BlocksChanges||wizardOperationBusy||mfgSettingsBusy||addonInstallBusy||installOperationCancellation is not null;
     private string? mfgSettingsExePath;
     private string? mfgSettingsAddonHash;
     private VerifiedDlssGProvider? selectedDlssGProvider;
     private bool mfgSettingsBusy;
     private bool addonInstallBusy;
 
-    public MainWindow()
+    public MainWindow() : this(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker")) { }
+
+    internal MainWindow(string dataRoot)
     {
+        localDataRoot = Path.GetFullPath(dataRoot);
+        applicationPreferences = new(Path.Combine(localDataRoot, "preferences.json"));
+        gameLibrary = new(localDataRoot);
+        streamlineDownloads = new(Path.Combine(localDataRoot, "Streamline"));
+        settingsCatalogStore = new(Path.Combine(localDataRoot, "SettingsCatalogs"));
+        upstreamSettingsStore = new(Path.Combine(localDataRoot, "UpstreamSettings"));
+        upstreamReleaseNotice = new(Path.Combine(localDataRoot, "UpstreamReleaseNotice"));
+        intelSdkPackages = new(Path.Combine(localDataRoot, "Intel"), Http);
+        reshadePackages = new(Path.Combine(localDataRoot, "ReShade"));
+        reshadeLifecycle = new(Path.Combine(localDataRoot, "Diagnostics"));
+        AppearanceResources.Apply(Application.Current.Resources, applicationPreferences.Appearance);
         InitializeComponent();
         DesktopWindowLayout.Attach(this);
         var workArea=SystemParameters.WorkArea;
@@ -83,9 +97,9 @@ public partial class MainWindow : Window
         InitializeIntelSdkManager();
         InitializeApplicationUpdates();
         InitializeUpstreamReleaseNotice();
-        StateChanged+=(_,_)=>{MaximizeRestoreButton.Content=WindowState==WindowState.Maximized?"❐":"□";MaximizeRestoreButton.ToolTip=WindowState==WindowState.Maximized?"Restore window":"Maximize";};
+        StateChanged += (_, _) => RefreshWindowCommandLanguage();
         streamlineLocalArchiveValidator = new StreamlineLocalArchiveValidator(streamlineDownloads.DownloadsDirectory);
-        var appVersion = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.4.0";
+        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.6.0";
         AppVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         AboutVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         ApplicationReleaseStatus.Apply(HomeReleaseBadge,HomeReleaseStatusText,appVersion);
@@ -97,7 +111,10 @@ public partial class MainWindow : Window
         XeMfgSettingsItemsControl.ItemsSource = xeMfgSettingRows;
         InitializeMfgCategories();
         InitializeReShade();
+        InitializeShell();
+        Closed += (_, _) => CancelDiagnostics();
         Closing+=(_,e)=>{
+            if (updateShutdownAuthorized) return;
             if(AnyFileOperationBusy||intelSdkBusy||streamlineBusy){
                 e.Cancel=true;
                 intelSdkCancellation?.Cancel();
@@ -128,12 +145,8 @@ public partial class MainWindow : Window
 
     private void ScanSteamGames()
     {
+        excludedSteamRoots.Clear();
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady))
-        {
-            var path = Path.Combine(drive.RootDirectory.FullName, "Program Files (x86)", "Steam");
-            if (Directory.Exists(path)) roots.Add(path);
-        }
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         if (!string.IsNullOrEmpty(pf)) { var p = Path.Combine(pf, "Steam"); if (Directory.Exists(p)) roots.Add(p); }
         try
@@ -141,13 +154,14 @@ public partial class MainWindow : Window
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
             if (key?.GetValue("SteamPath") is string steam && Directory.Exists(steam)) roots.Add(steam.Replace('/', '\\'));
         } catch { }
+        librarySteamRoots = roots.ToArray();
         var libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots)
         {
             libraries.Add(root);
             var vdf = Path.Combine(root, "steamapps", "libraryfolders.vdf");
             if (!File.Exists(vdf)) continue;
-            foreach (Match m in Regex.Matches(File.ReadAllText(vdf), "\\\"path\\\"\\s*\\\"([^\\\"]+)\\\"", RegexOptions.IgnoreCase))
+            foreach (Match m in Regex.Matches(ReadSteamLibraryFolders(vdf), "\\\"path\\\"\\s*\\\"([^\\\"]+)\\\"", RegexOptions.IgnoreCase))
                 libraries.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
         }
         // Older libraryfolders.vdf files store additional libraries under numeric keys.
@@ -155,7 +169,7 @@ public partial class MainWindow : Window
         {
             var vdfPath = Path.Combine(root, "steamapps", "libraryfolders.vdf");
             if (!File.Exists(vdfPath)) continue;
-            var vdfText = File.ReadAllText(vdfPath);
+            var vdfText = ReadSteamLibraryFolders(vdfPath);
             foreach (Match m in Regex.Matches(vdfText, @"""[0-9]+""\s*""([^""]+)"""))
                 libraries.Add(m.Groups[1].Value.Replace("\\\\", "\\"));
         }
@@ -163,24 +177,38 @@ public partial class MainWindow : Window
         {
             var apps = Path.Combine(library, "steamapps");
             if (!Directory.Exists(apps)) continue;
-            foreach (var manifest in Directory.EnumerateFiles(apps, "appmanifest_*.acf"))
+            foreach (var manifest in SteamManifests(apps))
             {
                 try
                 {
-                    var text = File.ReadAllText(manifest);
-                    var name = Regex.Match(text, "\\\"name\\\"\\s*\\\"([^\\\"]+)\\\"").Groups[1].Value;
-                    var folder = Regex.Match(text, "\\\"installdir\\\"\\s*\\\"([^\\\"]+)\\\"").Groups[1].Value;
-                    var appId = Regex.Match(Path.GetFileNameWithoutExtension(manifest), @"^appmanifest_(\d+)$", RegexOptions.IgnoreCase).Groups[1].Value;
-                    var buildId = Regex.Match(text, "\\\"buildid\\\"\\s*\\\"([^\\\"]+)\\\"", RegexOptions.IgnoreCase).Groups[1].Value;
-                    if (folder.Length > 0 && appId.Length > 0) games.Add(new Game(GameExecutableSelection.DisplayName(appId,name), Path.Combine(apps, "common", folder), appId, buildId.Length > 0 ? buildId : null));
+                    if (GameLibrary.ReadSteamManifest(manifest, root => excludedSteamRoots.Add(root)) is { } detected)
+                        games.Add(new Game(detected.Game.Name, detected.Game.Root, detected.Game.SteamId!, detected.BuildId));
                 } catch { }
             }
         }
         var distinct = games.GroupBy(g => g.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).OrderBy(g => g.Name).ToArray();
         games.Clear(); foreach (var game in distinct) games.Add(game);
-        GameStatusText.Text = games.Count == 0 ? "No Steam libraries found · browse to an EXE" : $"Found {games.Count} Steam game{(games.Count == 1 ? "" : "s")}";
-        GameStatusDot.Fill = games.Count == 0 ? new SolidColorBrush(Color.FromRgb(100, 97, 111)) : new SolidColorBrush(Color.FromRgb(167, 139, 250));
-        Log($"Steam scan complete: {games.Count} installed games found.");
+        IntegrateDiscoveredGames();
+        var steamCount=games.Count(game=>GameLibrary.ValidAppId(game.AppId));
+        GameStatusText.Text = steamCount == 0 ? "No Steam libraries found · browse to an EXE" : $"Found {steamCount} Steam game{(steamCount == 1 ? "" : "s")}";
+        GameStatusDot.Fill = steamCount == 0 ? new SolidColorBrush(Color.FromRgb(100, 97, 111)) : new SolidColorBrush(Color.FromRgb(167, 139, 250));
+        Log($"Steam scan complete: {steamCount} installed games found.");
+    }
+
+    private static IEnumerable<string> SteamManifests(string apps)
+    {
+        try { return Directory.EnumerateFiles(apps, "appmanifest_*.acf").Take(4000).ToArray(); }
+        catch (Exception ex) when (GameLibrary.IsStorageError(ex)) { return []; }
+    }
+
+    private static string ReadSteamLibraryFolders(string path)
+    {
+        try
+        {
+            StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(path)!, path);
+            return System.Text.Encoding.UTF8.GetString(MfgSettingsCatalogStore.ReadBounded(path, 2 * 1024 * 1024));
+        }
+        catch (Exception ex) when (GameLibrary.IsStorageError(ex)) { return ""; }
     }
 
     private async Task LoadReleasesAsync()
@@ -189,6 +217,7 @@ public partial class MainWindow : Window
         try
         {
             var found = new List<Release>();
+            Version? latestAddon = null;
             for (var page = 1; ; page++)
             {
                 using var response = await Http.GetAsync($"https://api.github.com/repos/{Repo}/releases?per_page=100&page={page}");
@@ -209,10 +238,15 @@ public partial class MainWindow : Window
                     var notes = item.TryGetProperty("body", out var bodyElement) && bodyElement.ValueKind == JsonValueKind.String ? bodyElement.GetString() : null;
                     var release = new Release(title is { Length: > 0 } ? title : tag, tag, $"Published {date:yyyy-MM-dd}  ·  {asset.GetProperty("name").GetString()}", asset.GetProperty("browser_download_url").GetString()!, asset.GetProperty("name").GetString()!, date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture), notes, item.TryGetProperty("html_url", out var htmlUrl) ? htmlUrl.GetString() : null, item.TryGetProperty("url", out var apiUrl) ? apiUrl.GetString() : null);
                     found.Add(release);
+                    if (!item.GetProperty("prerelease").GetBoolean() && MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(tag, out var candidate) &&
+                        string.Equals(release.Url, $"https://github.com/{Repo}/releases/download/{tag}/{release.AssetName}", StringComparison.Ordinal) &&
+                        (latestAddon is null || candidate > latestAddon)) latestAddon = candidate;
                     if (notes is not null) releaseNotesCache[tag] = notes;
                 }
                 if (items.Length < 100) break;
             }
+            latestLibraryAddon = latestAddon;
+            latestLibraryAddonUtc = DateTimeOffset.UtcNow;
             allReleases.Clear(); foreach (var release in found) allReleases.Add(release);
             FilterReleases();
             ReleaseSubhead.Text = $"Published addon builds from {Repo}";
@@ -237,9 +271,12 @@ public partial class MainWindow : Window
         LocalizedPresentation.RefreshGeneratedItems(ReleasesList);
     }
 
-    private void GamesCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    private int executableSelectionRevision;
+
+    private async void GamesCombo_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (GamesCombo is null || ExePathBox is null) return;
+        var selectionRevision = ++executableSelectionRevision;
         InvalidateInstallPreview();
         installOperationCancellation?.Cancel();
         explicitComponentTargetDirectory = null;
@@ -250,17 +287,29 @@ public partial class MainWindow : Window
         ResetExeSelection();
         if (GamesCombo.SelectedItem is not Game game) { UpdateNvidiaComponentContext(); return; }
         selectedGameRoot = Path.GetFullPath(game.Path);
-        UpdateNvidiaComponentContext();
         SetStatus($"Searching {game.Name} for executables…");
+        if (GameLibrary.ValidExecutable(selectedGameRoot, librarySelectedExe)) { SetExe(librarySelectedExe!, showMismatch: false); return; }
+        if (replayingNavigation) { UpdateNvidiaComponentContext(); return; }
         executableCandidates = FindExecutables(selectedGameRoot);
-        var automatic = GameExecutableSelection.Automatic(selectedGameRoot,game.AppId,executableCandidates,applicationPreferences.ConfirmedExe(selectedGameRoot));
+        var automatic = GameExecutableSelection.Automatic(selectedGameRoot,game.AppId,executableCandidates,gameLibrary.Find(selectedGameRoot)?.Executable ?? applicationPreferences.ConfirmedExe(selectedGameRoot));
         if (automatic is not null) { SetExe(automatic, showMismatch: false); return; }
+        UpdateNvidiaComponentContext();
         if (executableCandidates.Count > 1)
         {
             var ranked = executableCandidates.Select(p => (Path: p, Score: ScoreExecutable(p, game))).OrderByDescending(x => x.Score).ThenBy(x => x.Path, StringComparer.OrdinalIgnoreCase).ToArray();
             SetStatus($"{executableCandidates.Count} executables found · choose the game's main EXE");
+            // The selector must finish updating its displayed value before entering a modal loop.
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+            if (!IsVisible || selectionRevision != executableSelectionRevision ||
+                !ReferenceEquals(GamesCombo.SelectedItem, game) || selectedExe is not null || AnyFileOperationBusy) return;
             var chosen = ChooseExecutable(game.Name, ranked.Select(c=>c.Path).ToArray());
-            if (chosen is not null) { SetExe(chosen, showMismatch: false); RememberConfirmedExecutable(); }
+            if (selectionRevision != executableSelectionRevision || !ReferenceEquals(GamesCombo.SelectedItem, game)) return;
+            if (chosen is not null)
+            {
+                SetExe(chosen, showMismatch: false);
+                RememberConfirmedExecutable();
+                if (DllInstallationPage.Visibility == Visibility.Visible) resumeSetupWizard?.Invoke();
+            }
             else SetStatus($"Selected {game.Name} · choose an executable to continue");
             return;
         }
@@ -270,12 +319,12 @@ public partial class MainWindow : Window
 
     private void ResetExeSelection()
     {
+        ResetAdaptiveContext();
         selectedExe = null;
-                executableCandidates.Clear();
-ExePathBox.Text = "";
+        executableCandidates.Clear();
+        ExePathBox.Text = "";
         InstallLocationText.Text = "Select an executable to preview the destination";
         UpdateInstallButtonAvailability();
-        UpdateNvidiaComponentContext();
     }
 
     private bool IsExeForCurrentGame(string path)
@@ -306,7 +355,7 @@ ExePathBox.Text = "";
         var relative = Path.GetRelativePath(game.Path, path).Replace('\\', '/');
         if (relative.Contains("/Binaries/Win64/", StringComparison.OrdinalIgnoreCase) || relative.Contains("Win64", StringComparison.OrdinalIgnoreCase)) score += 15;
         if (relative.Count(c => c == '/') <= 1) score += 5;
-        return Math.Max(score,ExecutableCandidatePolicy.KnownScore(path,game.AppId));
+        return Math.Max(score, ExecutableCandidatePolicy.KnownScore(path, game.AppId));
     }
 
     private string? ChooseExecutable(string gameName, IReadOnlyList<string> candidates)
@@ -353,7 +402,9 @@ ExePathBox.Text = "";
             Log("Rejected an executable outside the currently selected game's folder.");
             return;
         }
+        ResetAdaptiveContext();
         selectedExe = fullPath;
+        RequestAddonInspection();
         ExePathBox.Text = fullPath;
         InstallLocationText.Text = Path.Combine(Path.GetDirectoryName(fullPath)!, "renodx-mfgunlock.addon64");
         SetStatus("Game executable selected · ready to install");
@@ -372,29 +423,56 @@ ExePathBox.Text = "";
     private void Home_Click(object sender, RoutedEventArgs e) => SetPage(AppPage.Home);
     private void About_Click(object sender, RoutedEventArgs e) => SetPage(AppPage.About);
     private void NvidiaComponents_Click(object sender, RoutedEventArgs e) => SetPage(AppPage.NvidiaComponents);
-    private async void MfgSettings_Click(object sender, RoutedEventArgs e)
+    private async void MfgSettings_Click(object sender, RoutedEventArgs e) => await OpenMfgSettingsAsync();
+    private async Task OpenMfgSettingsAsync()
     {
         if(AnyFileOperationBusy)return;
         SetPage(AppPage.MfgSettings);
-        await LoadMfgSettingsAsync();
+        var sameTarget = mfgSettingsSnapshot is not null && HasCurrentExecutable() &&
+            string.Equals(mfgSettingsExePath, selectedExe, StringComparison.OrdinalIgnoreCase);
+        var pending = mfgSettingRows.Concat(xeMfgSettingRows)
+            .Any(row => row.HasPendingValue);
+        if (sameTarget && pending) UpdateMfgSettingsButtons();
+        else await LoadMfgSettingsAsync();
+        if (currentMfgSection == MfgSection.History) PopulateMfgHistorySection();
     }
 
     private void SetPage(AppPage page)
     {
         if(AnyFileOperationBusy)return;
-        ReShadeView.Visibility=page==AppPage.ReShade?Visibility.Visible:Visibility.Collapsed;SetNavButton(ReShadeNavButton,page==AppPage.ReShade);
+        UpdateNavigationSnapshot();
+        ReShadeView.Visibility=page==AppPage.ReShade?Visibility.Visible:Visibility.Collapsed;
+        if (page != AppPage.Diagnostics && DiagnosticsPage.Visibility == Visibility.Visible) CancelDiagnostics();
+        DiagnosticsPage.Visibility = page == AppPage.Diagnostics ? Visibility.Visible : Visibility.Collapsed;
+        RecoveryPage.Visibility = page == AppPage.Recovery ? Visibility.Visible : Visibility.Collapsed;
+        PreferencesPage.Visibility = page == AppPage.Preferences ? Visibility.Visible : Visibility.Collapsed;
+        GameLibraryPage.Visibility = page == AppPage.Library ? Visibility.Visible : Visibility.Collapsed;
+        CommunityPage.Visibility = page == AppPage.Community ? Visibility.Visible : Visibility.Collapsed;
         DllInstallationPage.Visibility=page==AppPage.DllInstallation?Visibility.Visible:Visibility.Collapsed;
         AdvancedRuntimePage.Visibility=page==AppPage.AdvancedRuntime?Visibility.Visible:Visibility.Collapsed;
-        SetNavButton(DllInstallationNavButton,page==AppPage.DllInstallation);
         HomePage.Visibility = page == AppPage.Home ? Visibility.Visible : Visibility.Collapsed;
         AboutPage.Visibility = page == AppPage.About ? Visibility.Visible : Visibility.Collapsed;
         NvidiaComponentsPage.Visibility = page == AppPage.NvidiaComponents ? Visibility.Visible : Visibility.Collapsed;
         MfgSettingsPage.Visibility = page == AppPage.MfgSettings ? Visibility.Visible : Visibility.Collapsed;
-        SetNavButton(HomeNavButton, page == AppPage.Home);
-        SetNavButton(AboutNavButton, page == AppPage.About);
-        SetNavButton(NvidiaComponentsNavButton, page is AppPage.NvidiaComponents or AppPage.AdvancedRuntime);
-        SetNavButton(MfgSettingsNavButton, page == AppPage.MfgSettings);
-        LocalizedPresentation.RefreshGeneratedItems(page switch {AppPage.Home=>HomePage,AppPage.About=>AboutPage,AppPage.NvidiaComponents=>NvidiaComponentsPage,AppPage.DllInstallation=>DllInstallationPage,AppPage.AdvancedRuntime=>AdvancedRuntimePage,AppPage.ReShade=>ReShadeView,_=>MfgSettingsPage});
+        activePage = page;
+        SetShellNavSelection(page);
+        RenderShellGameContext();
+        LocalizedPresentation.RefreshGeneratedItems(page switch
+        {
+            AppPage.Home => HomePage,
+            AppPage.About => AboutPage,
+            AppPage.NvidiaComponents => NvidiaComponentsPage,
+            AppPage.DllInstallation => DllInstallationPage,
+            AppPage.AdvancedRuntime => AdvancedRuntimePage,
+            AppPage.ReShade => ReShadeView,
+            AppPage.Community => CommunityPage,
+            AppPage.Diagnostics => DiagnosticsPage,
+            AppPage.Recovery => RecoveryPage,
+            AppPage.Preferences => PreferencesPage,
+            AppPage.Library => GameLibraryPage,
+            _ => MfgSettingsPage
+        });
+        RecordNavigation();
     }
 
     private void NvidiaInventory_Click(object sender, RoutedEventArgs e) => SetNvidiaSubpage(NvidiaSubpage.Components);
@@ -556,6 +634,7 @@ ExePathBox.Text = "";
         installPreviewCancellation = cancellation;
         var token = cancellation.Token;
         var gameRoot = selectedGameRoot;
+        var previewExe = selectedExe;
         var evidence = verifiedStreamlineStage;
         var game = GamesCombo.SelectedItem as Game;
         var targetPath = explicitComponentTargetDirectory;
@@ -571,7 +650,7 @@ ExePathBox.Text = "";
             var result = AdvancedRuntimeMode.IsChecked == true
                 ? await GetAdvancedInstaller(gameRoot).PreviewAsync(evidence ?? throw new InvalidDataException("Stage an official verified SDK first."), gameRoot ?? "", selectedExe ?? "", targetPath ?? "", AdvancedD3D12.IsChecked == true, token, selectedDlssGProvider)
                 : await installer.CreatePlanAsync(evidence, game?.AppId, gameRoot, targetPath, selectedComponentFiles, token);
-            if (!ReferenceEquals(installPreviewCancellation, cancellation)) return;
+            if (!ReferenceEquals(installPreviewCancellation, cancellation)||!SamePath(gameRoot,selectedGameRoot)||!SamePath(previewExe,selectedExe)) return;
             currentComponentPlan = result;
             InstallPreviewItemsControl.ItemsSource = result.Entries.Select(x => new ComponentPlanRow(x, AdvancedRuntimeMode.IsChecked != true)).ToArray();
             LocalizedPresentation.RefreshGeneratedItems(InstallPreviewItemsControl);
@@ -621,10 +700,8 @@ ExePathBox.Text = "";
     private StreamlineComponentInstaller GetStreamlineComponentInstaller(string? gameRoot)
     {
         if (gameRoot is null) return new(streamlineDownloads.DownloadsDirectory, streamlineDownloads.StagingDirectory,
-            new BackupRestoreService(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker", "Components", "Transactions", "unselected")));
-        var rootHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(gameRoot).ToUpperInvariant()))).ToLowerInvariant();
-        var store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker", "Components", "Transactions", rootHash);
-        return new(streamlineDownloads.DownloadsDirectory, streamlineDownloads.StagingDirectory, new BackupRestoreService(store), new NoVerifiedStreamlineCompatibilityCatalog());
+            new BackupRestoreService(Path.Combine(localDataRoot, "Components", "Transactions", "unselected")));
+        return new(streamlineDownloads.DownloadsDirectory, streamlineDownloads.StagingDirectory, CreateBackupService(gameRoot), new NoVerifiedStreamlineCompatibilityCatalog());
     }
 
     private async void InstallPreviewInstall_Click(object sender, RoutedEventArgs e)
@@ -670,20 +747,24 @@ ExePathBox.Text = "";
         finally { installOperationCancellation?.Dispose(); installOperationCancellation = null; InstallPreviewCancelButton.IsEnabled = false; AdvancedRuntimeMode.IsEnabled = true; AdvancedD3D12.IsEnabled = true; }
     }
 
-    private async void InstallPreviewRestore_Click(object sender, RoutedEventArgs e)
+    private void InstallPreviewRestore_Click(object sender, RoutedEventArgs e) => OpenRecoveryPage();
+
+    private string BackupStoreForRoot(string gameRoot)
     {
-        if(AnyFileOperationBusy)return;
-        if (selectedGameRoot is null || !Directory.Exists(selectedGameRoot)) { ShowThemeDialog("Select a game", "Select a game before reviewing its component transactions.", true); return; }
-        // The same per-game transaction store is used by the installer; construct its service directly for recovery operations.
-        var backup = CreateBackupService(selectedGameRoot);
-        await ShowRestoreManagerAsync(selectedGameRoot, backup);
-        InvalidateInstallPreview(); InstallPreviewStatusText.Text = "Restore review closed. Refresh preview to check the current files.";
+        var rootHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(gameRoot).ToUpperInvariant()))).ToLowerInvariant();
+        return Path.Combine(localDataRoot, "Components", "Transactions", rootHash);
     }
 
     private BackupRestoreService CreateBackupService(string gameRoot)
     {
-        var rootHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(gameRoot).ToUpperInvariant()))).ToLowerInvariant();
-        return new BackupRestoreService(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker", "Components", "Transactions", rootHash));
+        BackupTransactionTarget? target = null;
+        if (string.Equals(selectedGameRoot, gameRoot, StringComparison.OrdinalIgnoreCase) && HasCurrentExecutable())
+        {
+            var game = (GamesCombo.SelectedItem as Game)?.Name ?? Path.GetFileName(gameRoot);
+            target = new(game, Path.GetRelativePath(gameRoot, selectedExe!).Replace('\\', '/'));
+        }
+        return new BackupRestoreService(BackupStoreForRoot(gameRoot), target,
+            new Progress<DateTimeOffset>(changed => MarkLibraryGameChanged(gameRoot, changed)));
     }
 
     private void ComponentSelection_Click(object sender, RoutedEventArgs e)
@@ -696,109 +777,18 @@ ExePathBox.Text = "";
     private bool ShowThemeConfirmation(string title, string message, Window? owner = null)
     {
         var dialog = new Window { Title = title, Owner = owner ?? this, WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height, Width = 500, ShowInTaskbar = false, Icon = Icon };
+        dialog.SetResourceReference(FontFamilyProperty, "InterfaceFont");
+        dialog.SetResourceReference(FontSizeProperty, "TypeBody");
         var shell = new Border { Background = new SolidColorBrush(Color.FromRgb(19, 21, 27)), BorderBrush = new SolidColorBrush(Color.FromRgb(112, 75, 208)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(22) };
         var grid = new Grid(); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var heading = new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 14) };
-        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), FontSize = 12, LineHeight = 19, Margin = new Thickness(0, 0, 0, 20) };
+        var heading = new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) }.WithType(18);
+        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), Margin = new Thickness(0, 0, 0, 20) }.WithType(13);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "Cancel", MinWidth = 92, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 8, 0) };
         var confirm = new Button { Content = "Confirm", MinWidth = 98, Padding = new Thickness(16, 8, 16, 8), Background = new SolidColorBrush(Color.FromRgb(112, 75, 208)), BorderBrush = new SolidColorBrush(Color.FromRgb(167, 139, 250)) };
         cancel.Click += (_, _) => dialog.DialogResult = false; confirm.Click += (_, _) => dialog.DialogResult = true;
         var bodyScroll = new ScrollViewer { Content = body, MaxHeight = Math.Max(160, Math.Min(SystemParameters.WorkArea.Height, ActualHeight) - 210), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; bodyScroll.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("PremiumScrollBar")); buttons.Children.Add(cancel); buttons.Children.Add(confirm); Grid.SetRow(bodyScroll, 1); Grid.SetRow(buttons, 2); grid.Children.Add(heading); grid.Children.Add(bodyScroll); grid.Children.Add(buttons); shell.Child = grid; dialog.Content = shell;
         return dialog.ShowDialog() == true;
-    }
-
-    private async Task ShowRestoreManagerAsync(string gameRoot, BackupRestoreService service, Window? owner = null, string? transactionFilter = null)
-    {
-        var dialog = new Window { Title = "Component transaction recovery", Owner = owner ?? this, WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.CanResize, Width = 760, Height = 560, MinWidth = 600, MinHeight = 420, ShowInTaskbar = false, Icon = Icon };
-        dialog.Resources.Add(typeof(ScrollBar), FindResource("PremiumScrollBar"));
-        var shell = new Border { Background = new SolidColorBrush(Color.FromRgb(19, 21, 27)), BorderBrush = new SolidColorBrush(Color.FromRgb(57, 52, 72)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(18) };
-        var grid = new Grid(); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition()); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var title = new TextBlock { Text = "Component transactions · restore preview", Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
-        var transactions = new ListBox { Background = new SolidColorBrush(Color.FromRgb(18, 20, 26)), Foreground = new SolidColorBrush(Color.FromRgb(226, 223, 236)), BorderBrush = new SolidColorBrush(Color.FromRgb(52, 54, 66)), Margin = new Thickness(0, 0, 0, 10), HorizontalContentAlignment=HorizontalAlignment.Stretch };
-        
-        transactions.ItemTemplate=RestoreTransactionTemplate();ConfigureRestoreList(transactions,0);ScrollViewer.SetHorizontalScrollBarVisibility(transactions,ScrollBarVisibility.Disabled);
-        var transactionStyle=new Style(typeof(ListBoxItem),transactions.ItemContainerStyle);transactionStyle.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty,HorizontalAlignment.Stretch));transactionStyle.Setters.Add(new Setter(Control.PaddingProperty,new Thickness(8,5,8,5)));transactions.ItemContainerStyle=transactionStyle;
-        var details = new ContentControl {Margin=new Thickness(0,8,0,0)};
-        var status = new TextBlock { Text = "Select a transaction to verify its manifest and preview recovery.", Foreground = new SolidColorBrush(Color.FromRgb(201, 185, 255)), FontSize = 10, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
-        var refresh = new Button { Content = "Refresh", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0) };
-        var restore = new Button { Content = "Restore selected transaction", Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(0, 0, 8, 0), IsEnabled = false, Background = new SolidColorBrush(Color.FromRgb(112, 75, 208)), BorderBrush = new SolidColorBrush(Color.FromRgb(142, 111, 240)) };
-        var close = new Button { Content = "Close", Padding = new Thickness(14, 7, 14, 7) };
-        footer.Children.Add(refresh); footer.Children.Add(restore); footer.Children.Add(close);
-        Grid.SetRow(transactions, 1); Grid.SetRow(details, 2); Grid.SetRow(status, 3); Grid.SetRow(footer, 4);
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        grid.Children.Add(title); grid.Children.Add(transactions); grid.Children.Add(details); grid.Children.Add(status); grid.Children.Add(footer); shell.Child = grid; dialog.Content = shell;
-        BackupRestorePreview? selectedPreview = null;
-        var previewGeneration = 0;bool restoring=false;dialog.Closing+=(_,e)=>{if(restoring)e.Cancel=true;};
-        var historyExe = transactionFilter is null ? null : selectedExe;
-        bool MatchesHistory(BackupRestorePreview preview) => transactionFilter is null ||
-            historyExe is not null && selectedExe == historyExe && selectedGameRoot == gameRoot &&
-            MfgUserData.MatchesHistoryFiles(gameRoot, historyExe, preview.Files);
-        async Task Reload()
-        {
-            transactions.ItemsSource = null; details.Content = null; restore.IsEnabled = false;
-            try
-            {
-                var records = await Task.Run(() => service.ListTransactions(gameRoot)
-                    .Where(t => transactionFilter is null || t.TransactionId == transactionFilter).ToList());
-                transactions.ItemsSource = records.Select(x => new RestoreRow(x)).ToArray();ConfigureRestoreList(transactions,records.Count);
-                LocalizedPresentation.RefreshGeneratedItems(transactions);
-                status.Text = (records.Count == 0 ? "No component transactions were found for this game." : $"Found {records.Count} transaction(s). Manifests and backups are verified before restore.")+"\nSaved status is historical; select a transaction to recheck current files without reinstalling.";
-            }
-            catch (DirectoryNotFoundException) { status.Text = "No component transactions were found for this game."; }
-            catch (Exception ex) { status.Text = "Could not list transactions: " + ex.Message; }
-        }
-        transactions.SelectionChanged += async (_, _) =>
-        {
-            var generation = ++previewGeneration;
-            selectedPreview = null; restore.IsEnabled = false;
-            if (transactions.SelectedItem is not RestoreRow row) { details.Content = null; return; }
-            try
-            {
-                var preview = await Task.Run(() => service.PreviewRestore(gameRoot, row.Info.TransactionId));
-                if (generation != previewGeneration || transactions.SelectedItem is not RestoreRow current || current.Info.TransactionId != row.Info.TransactionId) return;
-                selectedPreview = preview;
-                details.Content = RestorePreviewContent(preview,gameRoot,dialog);LocalizedPresentation.RefreshGeneratedItems(details);
-                status.Text = RestoreSummary(preview,LocalizedPresentation.Language) + "\n" + LocalizedPresentation.Language.Lookup(preview.ManifestVerified ? "Manifest HMAC verified." : "Manifest is NOT verified.");
-                var newer = transactionFilter is not null && preview.CanRestore &&
-                    await Task.Run(() => service.HasNewerOverlappingTransaction(gameRoot, preview.TransactionId));
-                if (generation != previewGeneration) return;
-                restore.IsEnabled = preview.CanRestore && MatchesHistory(preview) && !newer;
-                if (newer) status.Text = LocalizedPresentation.Language.Lookup("Restore newer changes to these configuration files first.");
-            }
-            catch (Exception ex) { details.Content = null; status.Text = "Restore preview failed; no files were changed: " + ex.Message; }
-        };
-        refresh.Click += async (_, _) => await Reload(); close.Click += (_, _) => dialog.Close();
-        restore.Click += async (_, _) =>
-        {
-            if (restoring||!restore.IsEnabled)return;restore.IsEnabled=false;
-            if (transactions.SelectedItem is not RestoreRow row || selectedPreview is not { CanRestore: true } shown || shown.TransactionId != row.Info.TransactionId) return;
-            BackupRestorePreview freshPreview;
-            try { freshPreview = await Task.Run(() => service.PreviewRestore(gameRoot, row.Info.TransactionId)); }
-            catch (Exception ex) { status.Text = "Restore preflight failed; no files were changed: " + ex.Message; return; }
-            if (transactions.SelectedItem is not RestoreRow stillSelected || stillSelected.Info.TransactionId != row.Info.TransactionId) return;
-            selectedPreview = freshPreview;
-            details.Content = RestorePreviewContent(freshPreview,gameRoot,dialog);LocalizedPresentation.RefreshGeneratedItems(details);
-            status.Text = RestoreSummary(freshPreview,LocalizedPresentation.Language) + "\n" + LocalizedPresentation.Language.Lookup(freshPreview.ManifestVerified ? "Manifest HMAC verified." : "Manifest is NOT verified.");
-            if (!freshPreview.CanRestore || !MatchesHistory(freshPreview)) { restore.IsEnabled = false; return; }
-            var warning = transactionFilter is null ? "" :
-                LocalizedPresentation.Language.Lookup("This restores whole configuration files from the selected save, including settings outside the history list.") + "\n\n";
-            if (!ShowThemeConfirmation("Confirm restore", warning + RestoreConfirmationText(gameRoot,freshPreview), dialog)){restore.IsEnabled=true;return;}
-            restore.IsEnabled = false;restoring=true;var wasBusy=wizardOperationBusy;wizardOperationBusy=true;refresh.IsEnabled=false;transactions.IsEnabled=false;close.IsEnabled=false;
-            try
-            {
-                if (selectedExe is null || selectedGameRoot != gameRoot || !MatchesHistory(freshPreview) || IsSelectedGameProcessRunning(selectedExe, out _)) throw new IOException("Select the same game and close it before restoring files.");
-                var result = transactionFilter is null ? await service.RestoreAsync(gameRoot, row.Info.TransactionId) :
-                    await service.RestoreSettingsHistoryAsync(gameRoot, row.Info.TransactionId);
-                status.Text = $"Transaction {result.TransactionId}: {result.Status}. Refresh the list to verify the final state.";
-                Log("Restore transaction completed: " + result.TransactionId + " · " + result.Status);
-                await Reload();
-            }
-            catch (Exception ex) { var message = LocalizedPresentation.Language.Translate(ex.Message); status.Text = "Restore stopped safely: " + message; ShowThemeDialog("Restore needs review", message, true); await Reload(); }
-            finally{restoring=false;wizardOperationBusy=wasBusy;refresh.IsEnabled=true;transactions.IsEnabled=true;close.IsEnabled=true;restore.IsEnabled=false;}
-        };
-        await Reload(); dialog.ShowDialog();
     }
 
     private void InvalidateInstallPreview()
@@ -956,8 +946,10 @@ ExePathBox.Text = "";
             var result = await streamlineStager.StageAsync(archive, streamlineDownloads.StagingDirectory, tag, token, asset.Sha256);
             verifiedStreamlineStage = await streamlineEvidenceService.CaptureAsync(streamlineDownloads.DownloadsDirectory, streamlineDownloads.StagingDirectory, archive, asset, result.DirectoryPath, token);
             selectedStreamlineStagingPath = result.DirectoryPath;
+            await PrelaunchPackageObservation.StreamlineAsync(streamlineDownloads.DownloadsDirectory,streamlineDownloads.StagingDirectory,verifiedStreamlineStage,token);
             StreamlineStatusText.Text = $"Staged {result.FilesExtracted} permitted runtime/license file(s) in {result.DirectoryPath}. {result.FilesSkipped} unrelated SDK file(s) were not extracted. Archive digest and staged runtime inventory verified for this session. Nothing was copied to the game.";
             UpdateInstallPreviewContext();
+            StreamlineStatusText.Text+="\n"+LocalizedPresentation.Language.Lookup("Adaptive6.SdkReady");
             Log("Streamline SDK preview staged: " + result.DirectoryPath);
         });
     }
@@ -1002,6 +994,7 @@ ExePathBox.Text = "";
     private async Task LoadMfgSettingsAsync()
     {
         var revision = ++mfgLoadRevision;
+        lastPrelaunchSettings=null;
         if (mfgSettingsExePath is {} previousExe && mfgSettingsAddonHash is { Length: > 0 } previousHash)
         {
             var pending = PendingMfgEdits();
@@ -1015,17 +1008,28 @@ ExePathBox.Text = "";
         MfgSettingsSaveButton.IsEnabled=false;MfgSettingsDiscardButton.IsEnabled=false;
         UpdateSettingsCatalogPresentation();
         UpdateMfgSearchPresentation();
+        RenderShellGameContext();
         if(!HasCurrentExecutable()||selectedGameRoot is null){SetMfgText(MfgSettingsGameText,"Select a game and its executable on Home first.");SetMfgText(MfgSettingsConfigText,"No configuration loaded · settings remain read-only.");SetMfgText(XeMfgConfigText,"MFGAdaUnlock.ini · not loaded");SetMfgText(MfgSettingsStatusText,"A current executable inside the selected game is required.");return;}
         var exe=selectedExe!;var root=selectedGameRoot;var addonPath=Path.Combine(Path.GetDirectoryName(exe)!,"renodx-mfgunlock.addon64");
         SetMfgText(MfgSettingsGameText,"Saved configuration for: {0}",exe);SetMfgText(MfgSettingsConfigText,"Checking installed addon and ReShade.ini…");
         try{
-            var identity=await Task.Run(()=>{
-                if(!File.Exists(addonPath))return (Version:"",Hash:"");
-                if((File.GetAttributes(addonPath)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("The MFG Unlock addon path is a reparse point; settings editing is blocked.");
-                return (Version:FileVersionInfo.GetVersionInfo(addonPath).FileVersion??"",Hash:MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addonPath)));
-            });
+            var identity=await Task.Run(()=>AddonTargetEvidence.Read(root,exe));
+            if(revision!=mfgLoadRevision||!SamePath(exe,selectedExe)||!SamePath(root,selectedGameRoot))return;
+            if(identity.Version.Length>0) {
+                try {
+                    var cached=upstreamSettingsStore.LoadForVersion(identity.Version);
+                    if(cached is not null){approvedUpstreamSnapshot=cached;ApplyUpstreamOverlay();}
+                    else {approvedUpstreamSnapshot=null;approvedUpstreamAnalysis=null;ApplyUpstreamOverlay();}
+                } catch(Exception error) when(error is IOException or InvalidDataException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException) {
+                    settingsCatalogError=error.Message; // Legacy writer authority is unchanged; invalid data grants nothing.
+                }
+            }
             var snapshots=await Task.Run(()=>new[]{mfgUnlockSettings.Load(Path.Combine(Path.GetDirectoryName(exe)!,"ReShade.ini"),root,identity.Version),xeMfgSettings.Load(Path.Combine(Path.GetDirectoryName(exe)!,"MFGAdaUnlock.ini"),root,identity.Version)});
             if(revision != mfgLoadRevision || !string.Equals(exe,selectedExe,StringComparison.OrdinalIgnoreCase)||!HasCurrentExecutable())return;
+            if(!identity.IsCurrent())throw new InvalidDataException("The addon changed after Preview.");
+            selectedAddonEvidence=identity;
+            prelaunchSourceMismatch=await Task.Run(()=>{try{var binding=AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash);return binding.KnownVersion&&binding.Match is null;}catch{return false;}});
+            if(revision!=mfgLoadRevision)return;
             mfgSettingsSnapshot=snapshots[0];mfgSettingsExePath=exe;mfgSettingsAddonHash=identity.Hash;
             var closed=!IsSelectedGameProcessRunning(exe,out var processMessage);
             for(var i=0;i<2;i++){
@@ -1036,8 +1040,7 @@ ExePathBox.Text = "";
                 foreach(var setting in snapshot.Settings){
                     var saved=setting.IsExplicitlySet?(setting.IsValid?setting.RawValue!:$"Invalid value · {setting.RawValue}"):$"Not set · addon default {setting.EffectiveValue}";
                     var proposed = setting.IsValid ? setting.EffectiveValue : null;
-                    if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.Key, out var edit) == true &&
-                        IsProfileValueValid(setting.Definition, edit))
+                    if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.Key, out var edit) == true)
                         proposed = edit;
                     rows.Add(new MfgUnlockSettingRow(setting.Definition,saved,proposed,snapshot.IsSupportedAddonVersion&&setting.IsValid&&closed,QueueMfgEditUpdate){State=setting,Group=mfgSettingsGroups.For(service.ConfigFileName,setting.Definition),IsExpanded=settingsExpansion.GetValueOrDefault(exe+"|"+setting.Definition.Key),Details=SettingDetails(setting.Definition,service.ConfigFileName,service.SectionFor(setting.Definition)),HelpSections=MainWindow.HelpSections(setting.Definition,service.ConfigFileName,service.SectionFor(setting.Definition))});
                 }
@@ -1049,6 +1052,7 @@ ExePathBox.Text = "";
             SetMfgText(MfgSettingsStatusText,l=>!closed?l.Lookup(processMessage)+" "+l.Lookup("Close the game before editing settings."):!snapshots[0].IsSupportedAddonVersion?l.Format("Detected addon version {0}. Editing is disabled for this configuration.",TechnicalVersionDisplay.Format(identity.Version)):l.Format("MFG Unlock {0} · saved configuration values only. Changes apply after restarting the game. Current runtime state cannot be read here.",TechnicalVersionDisplay.Format(identity.Version)));
             LocalizedPresentation.RefreshGeneratedItems(MfgSettingsPage);UpdateMfgSettingsButtons();
         }catch(Exception ex){if(revision!=mfgLoadRevision)return;mfgSettingsSnapshot=null;mfgSettingsDocuments.Clear();mfgSettingRows.Clear();xeMfgSettingRows.Clear();SetMfgText(MfgSettingsStatusText,l=>l.Lookup("Settings are read-only because validation failed:")+" "+MfgSettingsDisplay.Error(ex.Message,l));SetMfgText(MfgSettingsConfigText,"No configuration loaded · settings remain read-only.");SetMfgText(XeMfgConfigText,"No configuration loaded · settings remain read-only.");UpdateMfgSearchPresentation();}
+        finally { if (revision == mfgLoadRevision) RenderShellGameContext(); }
     }
 
     private void UpdateMfgSettingsButtons()
@@ -1056,12 +1060,12 @@ ExePathBox.Text = "";
         UpdateGenerationMode();
         UpdateCatalogEditors();
         UpdateMfgCategoryPresentation();
-        bool Dirty(MfgSettingsDocument doc)=>doc.Snapshot.IsSupportedAddonVersion&&doc.Rows.Any(row=>row.ProposedValue is not null&&doc.Snapshot.Settings.First(s=>s.Definition.Key==row.Definition.Key).EffectiveValue!=row.ProposedValue);
+        bool Dirty(MfgSettingsDocument doc)=>doc.Snapshot.IsSupportedAddonVersion&&doc.Rows.Any(row=>row.HasPendingValue);
         var safeContext=mfgSettingsDocuments.Count>0&&mfgSettingsSnapshot?.IsSupportedAddonVersion==true&&mfgSettingsExePath==selectedExe&&HasCurrentExecutable()&&!AnyFileOperationBusy&&!IsSelectedGameProcessRunning(mfgSettingsExePath!,out _);
         var supported=safeContext&&mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).All(d=>d.Snapshot.Settings.All(s=>s.IsValid)&&d.Rows.All(r=>r.ProposedValue is not null&&r.InputValid));
         SetMfgText(MfgRestartStatusText,mfgSettingsDocuments.Any(Dirty)?"Unsaved changes":"Changes apply after restarting the game.");
         var xmxConflict=PendingNvidiaEditsBlockedByXmx();
-        MfgSettingsSaveButton.IsEnabled=supported&&!xmxConflict&&mfgSettingsDocuments.Any(Dirty);MfgSettingsDiscardButton.IsEnabled=safeContext&&mfgSettingsDocuments.Any(Dirty);
+        MfgSettingsSaveButton.IsEnabled=supported&&!xmxConflict&&mfgSettingsDocuments.Any(Dirty);RenderPrelaunchSummary();MfgSettingsDiscardButton.IsEnabled=safeContext&&mfgSettingsDocuments.Any(Dirty);
         MfgSettingsSaveButton.ToolTip=LocalizedPresentation.Language.Lookup(xmxConflict?PendingXmxConflict:"Only settings for the confirmed installed addon version can be changed.");ToolTipService.SetShowOnDisabled(MfgSettingsSaveButton,true);
         if(xmxConflict)SetMfgText(MfgSettingsStatusText,PendingXmxConflict);
         else if(HasMfgText(MfgSettingsStatusText,PendingXmxConflict))SetMfgText(MfgSettingsStatusText,"Saved values are not live runtime state. Close the game before editing. No performance gain is guaranteed.");
@@ -1113,30 +1117,36 @@ ExePathBox.Text = "";
     private void MfgSettingsDiscard_Click(object sender,RoutedEventArgs e)
     {
         if(AnyFileOperationBusy)return;
+        lastPrelaunchSettings=null;
+        if(mfgSettingsExePath is {} draftExe)mfgDrafts.Remove(draftExe);
         foreach(var doc in mfgSettingsDocuments)foreach(var row in doc.Rows){var setting=doc.Snapshot.Settings.First(s=>s.Definition.Key==row.Definition.Key);row.ProposedValue=setting.IsValid?setting.EffectiveValue:null;}
         SetMfgText(MfgSettingsStatusText,"Unsaved changes discarded. Values shown are saved configuration values, not live runtime state.");UpdateMfgSettingsButtons();
     }
-    private async void MfgSettingsSave_Click(object sender,RoutedEventArgs e)
+    private async void MfgSettingsSave_Click(object sender, RoutedEventArgs e) => await SaveMfgSettingsAsync(confirm: true);
+
+    private async Task<bool> SaveMfgSettingsAsync(bool confirm)
     {
-        if(PendingNvidiaEditsBlockedByXmx()){SetMfgText(MfgSettingsStatusText,PendingXmxConflict);return;}
-        if(AnyFileOperationBusy||mfgSettingsSnapshot is null||mfgSettingsExePath is null||mfgSettingsAddonHash is null||mfgSettingsExePath!=selectedExe||!HasCurrentExecutable())return;
+        if(PendingNvidiaEditsBlockedByXmx()){SetMfgText(MfgSettingsStatusText,PendingXmxConflict);return false;}
+        if(AnyFileOperationBusy||mfgSettingsSnapshot is null||mfgSettingsExePath is null||mfgSettingsAddonHash is null||mfgSettingsExePath!=selectedExe||!HasCurrentExecutable())return false;
         var exe=mfgSettingsExePath;var addon=Path.Combine(Path.GetDirectoryName(exe)!,"renodx-mfgunlock.addon64");var addonHash=mfgSettingsAddonHash;var root=mfgSettingsSnapshot.AllowedRoot;
         var gameName = (GamesCombo.SelectedItem as Game)?.Name ?? Path.GetFileName(exe);
         bool CanWrite(){try{return !IsSelectedGameProcessRunning(exe,out _)&&File.Exists(addon)&&(File.GetAttributes(addon)&FileAttributes.ReparsePoint)==0&&MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addon))==addonHash;}catch{return false;}}
         var edits=PendingMfgEdits();
-        if(edits.Length==0)return;
+        if(edits.Length==0)return false;
         var details=string.Join("\n",edits.SelectMany(e=>e.Changes.Select(c=>e.Doc.Service.ConfigFileName+" · ["+e.Doc.Service.SectionFor(e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).Definition)+"] "+c.Key+": "+e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).EffectiveValue+" → "+c.Value)));
-        if(!CanWrite()){SetMfgText(MfgSettingsStatusText,"Close the game and reload the confirmed addon before saving.");return;}
-        if(!ShowThemeConfirmation("Save MFG Unlock settings?",details+"\n\n"+"Original configuration files are backed up together. Restart the game to apply saved values."))return;
+        if(!CanWrite()){SetMfgText(MfgSettingsStatusText,"Close the game and reload the confirmed addon before saving.");return false;}
         mfgSettingsBusy=true;UpdateMfgSettingsButtons();
         try{
-            var files=await Task.Run(()=>edits.Select(e=>e.Doc.Service.PrepareTransaction(e.Doc.Snapshot,e.Changes,CanWrite)).ToArray());
+            var prepared=await PrepareSettingsPlanAsync();
+            if(confirm && !ShowThemeConfirmation("Save MFG Unlock settings?",PrelaunchPresentation.SettingsDetails(prepared,LocalizedPresentation.Language)+"\n\n"+LocalizedPresentation.Language.Lookup("Original configuration files are backed up together. Restart the game to apply saved values.")))return false;
             if(!CanWrite()||selectedExe!=exe||!HasCurrentExecutable())throw new IOException("Close the game and reload the confirmed addon before saving.");
-            var result=await CreateBackupService(root).ExecuteAsync(root,files);
+            prepared.Confirm(prepared.Digest);
+            var result=await Prelaunch.SaveAsync(prepared,CreateBackupService(root));
             var recorded = RecordMfgHistory(exe, gameName, result.TransactionId, edits);
             await LoadMfgSettingsAsync();SetMfgText(MfgSettingsStatusText,"Settings saved and original data backed up · transaction {0}. Fully restart the game to apply; runtime state was not inspected.",result.TransactionId);
             if (!recorded) ShowThemeDialog("MFG settings history", "Settings were saved. The local history could not be updated.", true);
-        }catch(Exception ex){SetMfgText(MfgSettingsStatusText,l=>l.Lookup("Settings were not saved, or the transaction rolled back:")+" "+MfgSettingsDisplay.Error(ex.Message,l));ShowThemeDialog("Could not save MFG Unlock settings",MfgSettingsDisplay.Error(ex.Message,LocalizedPresentation.Language),true);}
+            return true;
+        }catch(Exception ex){SetMfgText(MfgSettingsStatusText,l=>l.Lookup("Settings were not saved, or the transaction rolled back:")+" "+MfgSettingsDisplay.Error(ex.Message,l));ShowThemeDialog("Could not save MFG Unlock settings",PrelaunchPresentation.Error(ex,LocalizedPresentation.Language),true);return false;}
         finally{mfgSettingsBusy=false;UpdateMfgSettingsButtons();}
     }
 
@@ -1185,12 +1195,14 @@ ExePathBox.Text = "";
         }
         catch (Exception ex) { ShowThemeDialog("Setup review failed", ex.Message, true); }
     }
-    private enum AppPage { Home, About, NvidiaComponents, MfgSettings, DllInstallation, AdvancedRuntime, ReShade }
+    private enum AppPage { Home, About, NvidiaComponents, MfgSettings, DllInstallation, AdvancedRuntime, ReShade, Community, Diagnostics, Recovery, Preferences, Library }
     private enum NvidiaSubpage { Components, StreamlineSdks, InstallComponents }
 
     private void UpdateNvidiaComponentContext()
     {
         UpdateReShadeContext();
+        RenderShellGameContext();
+        ResetToolPagesForTarget();
         if(manualDllView is not null){SyncManualNvidiaContext();RenderManualNvidia();}
         if (NvidiaScanButton is null) return;
         var validExe = HasCurrentExecutable();
@@ -1220,8 +1232,10 @@ ExePathBox.Text = "";
         NvidiaScanStatusText.Text = "Scanning selected game folder…";
         try
         {
-            var scanRoot = selectedGameRoot;
-            var result = await Task.Run(() => nvidiaComponentScanner.Scan(scannedExe, scanRoot));
+            var scanRoot = selectedGameRoot ?? Path.GetDirectoryName(scannedExe)!;
+            var request = BeginAdaptiveInventory(scanRoot,scannedExe);
+            var result = await Task.Run(() => nvidiaComponentScanner.Scan(scannedExe, scanRoot,request.Token),request.Token);
+            if(!PublishAdaptiveInventory(request,result))return;
             if (!string.Equals(selectedExe, scannedExe, StringComparison.OrdinalIgnoreCase) || !HasCurrentExecutable())
             {
                 UpdateNvidiaComponentContext();
@@ -1361,8 +1375,8 @@ ExePathBox.Text = "";
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var headingStack = new StackPanel();
-        headingStack.Children.Add(new TextBlock { Text = "RELEASE NOTES", Foreground = new SolidColorBrush(Color.FromRgb(167, 139, 250)), FontSize = 10, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
-        headingStack.Children.Add(new TextBlock { Text = release.Name, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 });
+        headingStack.Children.Add(new TextBlock { Text = "RELEASE NOTES", Foreground = new SolidColorBrush(Color.FromRgb(167, 139, 250)), FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) }.WithType(11));
+        headingStack.Children.Add(new TextBlock { Text = release.Name, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, MaxWidth = 620 }.WithType(20));
         LocalizedPresentation.SetPreserveOriginal(headingStack.Children[1],true);
         var close = new Button { Content = "×", Width = 32, Height = 30, Padding = new Thickness(0), FontSize = 17, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = new SolidColorBrush(Color.FromRgb(160, 157, 171)), VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 0, 0, 0), ToolTip = "Close" };
         close.Click += (_, _) => window.Close();
@@ -1370,8 +1384,8 @@ ExePathBox.Text = "";
         Grid.SetRow(header, 0); layout.Children.Add(header);
 
         var metadata = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
-        metadata.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(41, 35, 58)), CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 4, 9, 4), Child = new TextBlock { Text = release.DisplayTag, Foreground = new SolidColorBrush(Color.FromRgb(201, 185, 255)), FontSize = 11, FontWeight = FontWeights.Bold } });
-        metadata.Children.Add(new TextBlock { Text = release.PublishedAt is { Length: > 0 } ? $"Published {release.PublishedAt}" : "Publication date unavailable", Foreground = new SolidColorBrush(Color.FromRgb(147, 145, 160)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) });
+        metadata.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(41, 35, 58)), CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 4, 9, 4), Child = new TextBlock { Text = release.DisplayTag, Foreground = new SolidColorBrush(Color.FromRgb(201, 185, 255)), FontWeight = FontWeights.Bold }.WithType(12) });
+        metadata.Children.Add(new TextBlock { Text = release.PublishedAt is { Length: > 0 } ? $"Published {release.PublishedAt}" : "Publication date unavailable", Foreground = new SolidColorBrush(Color.FromRgb(147, 145, 160)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }.WithType(12));
         Grid.SetRow(metadata, 1); layout.Children.Add(metadata);
 
         var notesViewer = new FlowDocumentScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, IsToolBarVisible = false, Background = Brushes.Transparent, Padding = new Thickness(0), Margin = new Thickness(0, 0, 0, 14), Focusable = true };
@@ -1430,7 +1444,9 @@ ExePathBox.Text = "";
 
     private FlowDocument BuildReleaseNotesDocument(string markdown)
     {
-        var document = new FlowDocument { PagePadding = new Thickness(0), FontFamily = new FontFamily("Segoe UI"), FontSize = 13, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), LineHeight = 20 };
+        var document = new FlowDocument { PagePadding = new Thickness(0), Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)) };
+        document.SetResourceReference(FlowDocument.FontFamilyProperty, "InterfaceFont");
+        document.SetResourceReference(FlowDocument.FontSizeProperty, "TypeBody");
         if (string.IsNullOrWhiteSpace(markdown))
         {
             document.Blocks.Add(new Paragraph(new Run(LocalizedPresentation.Language.Translate("No release notes were published for this version."))) { Foreground = new SolidColorBrush(Color.FromRgb(147, 145, 160)), FontStyle = FontStyles.Italic, Margin = new Thickness(0, 10, 0, 0) });
@@ -1461,7 +1477,8 @@ ExePathBox.Text = "";
             if (heading.Success)
             {
                 var level = heading.Groups[1].Length;
-                var paragraph = new Paragraph { Margin = new Thickness(0, level == 1 ? 12 : 8, 0, 5), FontSize = level <= 2 ? 16 : 14, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(226, 218, 244)) };
+                var paragraph = new Paragraph { Margin = new Thickness(0, level == 1 ? 12 : 8, 0, 5), FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(226, 218, 244)) };
+                paragraph.SetResourceReference(TextElement.FontSizeProperty, level <= 2 ? "TypeSection" : "TypeValue");
                 AppendMarkdownInline(paragraph, heading.Groups[2].Value); document.Blocks.Add(paragraph); continue;
             }
             var bullet = Regex.Match(line, "^\\s*[-*+]\\s+(.+)$");
@@ -1572,6 +1589,7 @@ ExePathBox.Text = "";
             var transaction = await CreateBackupService(targetRoot).ExecuteAsync(targetRoot,
                 [new BackupTransactionFile(Path.GetRelativePath(targetRoot, target), bytes, originalExists, originalHash)]);
             Log("Addon backup/install transaction: " + transaction.TransactionId);
+            await RefreshAddonAfterInstallAsync(targetRoot,targetExe);
             SetStatus($"Installed {release.DisplayTag} successfully"); Log($"Installed and validated {release.AssetName} next to the game executable. Original files are protected by a restore transaction.");
             ShowThemeDialog("Installation complete", $"{release.Name} ({release.DisplayTag}) was installed next to the selected game's executable.\n\nRestart the game to load the addon.");
         }
@@ -1603,13 +1621,13 @@ ExePathBox.Text = "";
         header.ColumnDefinitions.Add(new ColumnDefinition());
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var logo = new Image { Width = 34, Height = 34, Source = new BitmapImage(new Uri("pack://application:,,,/Assets/RenoDX.png", UriKind.Absolute)), Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 12, 0) };
-        var heading = new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontSize = 17, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var heading = new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center }.WithType(18);
         var close = new Button { Content = "×", Width = 32, Height = 30, Padding = new Thickness(0), FontSize = 17, Background = Brushes.Transparent, BorderThickness = new Thickness(0), Foreground = new SolidColorBrush(Color.FromRgb(160, 157, 171)), VerticalAlignment = VerticalAlignment.Center };
         close.Click += (_, _) => dialog.Close();
         Grid.SetColumn(heading, 1); Grid.SetColumn(close, 2);
         header.Children.Add(logo); header.Children.Add(heading); header.Children.Add(close);
         Grid.SetRow(header, 0); layout.Children.Add(header);
-        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), FontSize = 13, LineHeight = 21, Margin = new Thickness(1, 0, 1, 22) };
+        var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), Margin = new Thickness(1, 0, 1, 22) }.WithType(13);
         var messageScroll = new ScrollViewer {Content=body,MaxHeight=Math.Max(160,SystemParameters.WorkArea.Height-240),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};messageScroll.Resources.Add(typeof(ScrollBar),FindResource("PremiumScrollBar"));Grid.SetRow(messageScroll,1);layout.Children.Add(messageScroll);
         var footer = new Grid(); footer.ColumnDefinitions.Add(new ColumnDefinition()); footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var mark = new Border { Width = 30, Height = 3, CornerRadius = new CornerRadius(2), Background = new SolidColorBrush(accent), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
@@ -1622,7 +1640,7 @@ ExePathBox.Text = "";
     }
     private void LogToggle_Click(object sender, RoutedEventArgs e)
     {
-        logExpanded = !logExpanded; LogPanel.Visibility = logExpanded ? Visibility.Visible : Visibility.Collapsed; LogToggle.Content = logExpanded ? "−  Activity" : "＋  Activity";
+        logExpanded = !logExpanded; LogPanel.Visibility = logExpanded ? Visibility.Visible : Visibility.Collapsed; LogToggle.Content = logExpanded ? "Hide activity" : "Activity";
     }
     private void ClearLog_Click(object sender, RoutedEventArgs e) { activityLogSource.Clear(); LogText.Text = ""; }
     private void Log(string message) { activityLogSource.Append($"[{DateTime.Now:HH:mm:ss}] {message}\n"); LogText.Text = activityLogSource.ToString(); }
@@ -1660,15 +1678,16 @@ ExePathBox.Text = "";
         public bool NumericEditor=>Definition.CatalogEntry?.Type is "Integer" or "Float";
         public bool InputValid=>Definition.CatalogEntry is not {} entry||ProposedValue is not null&&MfgDynamicSettingsCatalog.Canonical(entry,ProposedValue)==ProposedValue;
         public string ConstraintText=>Definition.CatalogEntry is {} e?MfgSettingsDisplay.Constraints(e,LocalizedPresentation.Language):"";
-        public void RefreshLanguage(){foreach(var name in new[]{nameof(DisplayLabel),nameof(DisplayDescription),nameof(Warning),nameof(CurrentDisplay),nameof(ConstraintText),nameof(UnavailableMessage)})PropertyChanged?.Invoke(this,new(name));foreach(var choice in DisplayChoices)choice.RefreshLanguage();foreach(var help in HelpSections)help.RefreshLanguage();}
+        public void RefreshLanguage(){foreach(var name in new[]{nameof(DisplayLabel),nameof(DisplayDescription),nameof(Warning),nameof(CurrentDisplay),nameof(ConstraintText),nameof(UnavailableMessage),nameof(FavoriteAction)})PropertyChanged?.Invoke(this,new(name));foreach(var choice in DisplayChoices)choice.RefreshLanguage();foreach(var help in HelpSections)help.RefreshLanguage();}
 
-        internal bool HasPendingValue => State is { IsValid: true } current && ProposedValue != current.EffectiveValue;
+        internal bool HasPendingValue => IsMfgProposalDirty(State,ProposedValue);
         public bool BaseCanEdit {get;}
         private bool canEdit;
         public bool CanEdit {get=>canEdit;set{if(canEdit==value)return;canEdit=value;PropertyChanged?.Invoke(this,new PropertyChangedEventArgs(nameof(CanEdit)));}}
         public string Details {get;init;}="";
         public IReadOnlyList<SettingHelpSection> HelpSections {get;init;}=[];
         public bool IsExpanded {get;set;}
+        public string FavoriteAction => LocalizedPresentation.Language.Lookup(IsFavorite ? "Remove from favorites" : "Add to favorites");
         private bool isFavorite;
         public bool IsFavorite
         {
@@ -1678,6 +1697,7 @@ ExePathBox.Text = "";
                 if (isFavorite == value) return;
                 isFavorite = value;
                 PropertyChanged?.Invoke(this, new(nameof(IsFavorite)));
+                PropertyChanged?.Invoke(this, new(nameof(FavoriteAction)));
             }
         }
         public string? SelectedChoice

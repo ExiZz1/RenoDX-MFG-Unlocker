@@ -8,15 +8,16 @@ using RenoDXMfgUnlocker;
 
 internal static class Rc6ProcessChecks
 {
-    internal static int Run(bool cleanupSubset=false) {
+    internal static int Run(bool cleanupSubset=false, string currentVersion="1.2.0-rc.6", string nextVersion="1.3.0", bool temporary=false) {
         var source=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../.."));
-        var root=Path.GetFullPath(Path.Combine(source,"../../work/rc6-e2e-"+Guid.NewGuid().ToString("N")[..10]));Directory.CreateDirectory(root);
+        var prefix = Path.GetFullPath(Path.Combine(source, "../../work", temporary ? "v150-e2e-" : "rc6-e2e-"));
+        var root = Directory.CreateDirectory(prefix + Guid.NewGuid().ToString("N")[..10]).FullName;
         using var key=RSA.Create(3072);var publicFile=Path.Combine(root,"public-test.spki.txt");File.WriteAllText(publicFile,Convert.ToBase64String(key.ExportSubjectPublicKeyInfo()));var scope=Path.Combine(root,"root.txt");File.WriteAllText(scope,root);
         var results=new List<object>();var passed=0;var failed=0;
         Console.WriteLine("E2E_ROOT "+root);
         try {
-            var old=Build("old","1.2.0-rc.6");var next=Build("new","1.3.0");
-            var zip=Path.Combine(root,"RenoDX_MFG_Unlocker_v1.3.0_Windows_x64.zip");
+            var old=Build("old",currentVersion);var next=Build("new",nextVersion);
+            var zip=Path.Combine(root,$"RenoDX_MFG_Unlocker_v{nextVersion}_Windows_x64.zip");
             using(var archive=ZipFile.Open(zip,ZipArchiveMode.Create)){archive.CreateEntryFromFile(next,SelfUpdateVerifier.Executable,CompressionLevel.Fastest);using var writer=new StreamWriter(archive.CreateEntry("README.md").Open());writer.Write("Harmless isolated E2E fixture; never a public update.");}
             var zipHash=SelfUpdateVerifier.Sha(zip);var nextHash=SelfUpdateVerifier.Sha(next);var oldHash=SelfUpdateVerifier.Sha(old);
             SelfUpdateFile[] members;
@@ -31,13 +32,13 @@ internal static class Rc6ProcessChecks
                 var install=Path.Combine(root,"cases",scenario,"install");Directory.CreateDirectory(install);var target=Path.Combine(install,SelfUpdateVerifier.Executable);File.Copy(old,target);
                 const string settings="{\"language\":\"uk-UA\",\"unchanged\":true}";File.WriteAllText(Path.Combine(install,"local-settings.json"),settings);File.WriteAllText(Path.Combine(install,"unrelated.dat"),"do not change");File.WriteAllText(Path.Combine(install,"fixture-mode.txt"),scenario);
                 var inputs=Path.Combine(root,"inputs",scenario);Directory.CreateDirectory(inputs);var package=Path.Combine(inputs,Path.GetFileName(zip));File.Copy(zip,package);
-                var version=scenario=="wrong-version"?"1.1.0":"1.3.0";
+                var version=scenario=="wrong-version"?"1.1.0":nextVersion;
                 var manifest=new SelfUpdateManifest(1,"e2e-local-only",scenario=="wrong-repository"?"attacker/repo":ApplicationUpdateService.Repository,"stable","windows-x64",version,Path.GetFileName(zip),new FileInfo(zip).Length,zipHash,members);
                 var canonical=SelfUpdateVerifier.Canonical(manifest);var signature=key.SignData(canonical,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);if(scenario=="invalid-signature")signature[0]^=1;
                 File.WriteAllBytes(package+".update.json",canonical);File.WriteAllBytes(package+".sig",signature);
                 if(scenario=="tampered"){using var file=new FileStream(package,FileMode.Open,FileAccess.ReadWrite);file.Position=30;var b=file.ReadByte();file.Position=30;file.WriteByte((byte)(b^1));}
-                object Asset(long id,string name,long size,string? digest=null)=>new{id,name,state="uploaded",size,digest,url=ApplicationUpdateService.ApiRoot+"/releases/assets/"+id,browser_download_url=ApplicationUpdateService.WebRoot+"/releases/download/v1.3.0/"+name};
-                var metadata=new[]{new{id=1,url=ApplicationUpdateService.ApiRoot+"/releases/1",html_url=ApplicationUpdateService.WebRoot+"/releases/tag/v1.3.0",tag_name="v1.3.0",name="Harmless local fixture",body="# Local test\n- No real update or game",published_at="2026-11-02T00:00:00Z",draft=false,prerelease=false,assets=new[]{Asset(1,Path.GetFileName(zip),new FileInfo(zip).Length,"sha256:"+zipHash),Asset(2,Path.GetFileName(package)+".update.json",canonical.Length),Asset(3,Path.GetFileName(package)+".sig",signature.Length)}}};
+                object Asset(long id,string name,long size,string? digest=null)=>new{id,name,state="uploaded",size,digest,url=ApplicationUpdateService.ApiRoot+"/releases/assets/"+id,browser_download_url=ApplicationUpdateService.WebRoot+$"/releases/download/v{nextVersion}/"+name};
+                var metadata=new[]{new{id=1,url=ApplicationUpdateService.ApiRoot+"/releases/1",html_url=ApplicationUpdateService.WebRoot+$"/releases/tag/v{nextVersion}",tag_name="v"+nextVersion,name="Harmless local fixture",body="# Local test\n- No real update or game",published_at="2026-11-02T00:00:00Z",draft=false,prerelease=false,assets=new[]{Asset(1,Path.GetFileName(zip),new FileInfo(zip).Length,"sha256:"+zipHash),Asset(2,Path.GetFileName(package)+".update.json",canonical.Length),Asset(3,Path.GetFileName(package)+".sig",signature.Length)}}};
                 File.WriteAllText(Path.Combine(inputs,"releases.json"),JsonSerializer.Serialize(metadata));
                 FileStream? locked=null;if(scenario=="lock")locked=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read);if(scenario=="readonly")File.SetAttributes(target,FileAttributes.ReadOnly);
                 try {
@@ -45,9 +46,14 @@ internal static class Rc6ProcessChecks
                     using var process=Process.Start(start)!;if(!process.WaitForExit(45000)){process.Kill();throw new Exception("Old fixture exit timed out.");}
                     var shouldUpdate=scenario is "success" or "unexpected-exit";var shouldFallback=scenario is "lock" or "readonly" or "rollback" or "conflict";
                     if(shouldUpdate||shouldFallback) {
-                        var receipt=Path.Combine(install,shouldUpdate?"new-started.json":"fallback-started.json");Wait(()=>File.Exists(receipt),TimeSpan.FromSeconds(35),"New/fallback application was not launched. "+process.StandardError.ReadToEnd());
+                        var refusal = Path.Combine(install, "refused.json");
+                        Check(!File.Exists(refusal), $"Update parent exited with {process.ExitCode}: " +
+                            (File.Exists(refusal) ? File.ReadAllText(refusal) : ""));
+                        var receipt = Path.Combine(install, shouldUpdate ? "new-started.json" : "fallback-started.json");
+                        Wait(() => File.Exists(receipt), TimeSpan.FromSeconds(35),
+                            $"New/fallback application was not launched (parent exit {process.ExitCode}). " + process.StandardError.ReadToEnd());
                         using var parsed=ReadJson(receipt);var reported=parsed.RootElement;
-                        Check(reported.GetProperty("Version").GetString()==(shouldUpdate?"1.3.0":"1.2.0-rc.6"),"Actual restarted process has wrong version.");Check(reported.GetProperty("Settings").GetString()==settings,"Local settings changed across restart.");
+                        Check(reported.GetProperty("Version").GetString()==(shouldUpdate?nextVersion:currentVersion),"Actual restarted process has wrong version.");Check(reported.GetProperty("Settings").GetString()==settings,"Local settings changed across restart.");
                         if(reported.TryGetProperty("ProcessId",out var pid))WaitForOwnedExit(pid.GetInt32());
                     }
                     if(File.Exists(Path.Combine(install,"helper-started.json"))){using var helper=ReadJson(Path.Combine(install,"helper-started.json"));WaitForOwnedExit(helper.RootElement.GetProperty("ProcessId").GetInt32());}
@@ -72,7 +78,14 @@ internal static class Rc6ProcessChecks
                 using var process=Process.Start(start)!;var stdout=process.StandardOutput.ReadToEndAsync();var stderr=process.StandardError.ReadToEndAsync();if(!process.WaitForExit(120000)){process.Kill(true);throw new Exception("Fixture build timeout.");}var text=stdout.GetAwaiter().GetResult()+stderr.GetAwaiter().GetResult();File.WriteAllText(Path.Combine(root,"build-"+name+".log"),text);Check(process.ExitCode==0,"Fixture build failed: "+text);Console.WriteLine("BUILT harmless "+name+" "+version);return Path.Combine(output,"SelfUpdateE2EFixture.exe");
             }
         }catch(Exception ex){failed++;Console.WriteLine("FAIL rc6 E2E preparation: "+ex);File.WriteAllText(Path.Combine(root,"preparation-error.txt"),ex.ToString());}
-        Console.WriteLine($"E2E passed {passed}; failed {failed}; skipped 0. Evidence: {root}");return failed==0?0:1;
+        if (temporary && failed == 0)
+        {
+            if (!Path.GetFullPath(root).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Unexpected isolated test location.");
+            Directory.Delete(root, recursive: true);
+        }
+        Console.WriteLine($"E2E {currentVersion} to {nextVersion}: passed {passed}; failed {failed}; skipped 0." +
+            (temporary && failed == 0 ? " Disposable test copies removed." : $" Evidence: {root}"));return failed==0?0:1;
     }
     private static void Check(bool value,string message){if(!value)throw new Exception(message);}
     private static JsonDocument ReadJson(string path){using var stream=File.OpenRead(path);return JsonDocument.Parse(stream);}

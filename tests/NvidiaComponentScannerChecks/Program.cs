@@ -8,11 +8,39 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using RenoDXMfgUnlocker;
+if(args.Length==4&&args[0]=="--milestone1-case"){AdaptiveMilestone1Checks.Case(args[1],args[2],args[3]);return;}
+if(args.Length==3&&args[0]=="--phase4e-case"){AdaptivePhase4EChecks.Case(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--phase4d-case"){AdaptivePhase4DChecks.Case(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--phase4c-benchmark"){AdaptivePhase4CChecks.Benchmark(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--phase4b-benchmark"){AdaptivePhase4BChecks.Benchmark(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--integration-case"){SemanticPhase3CChecks.Case(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--integration-holdout"){await SemanticPhase3CChecks.Holdout(args[1],args[2]);return;}
 
+if(args.Length==3&&args[0]=="--semantic-corpus"){SemanticPhase3Checks.Corpus(args[1],args[2]);return;}
+if(args.Length==3&&args[0]=="--semantic-holdout"){SemanticPhase3Checks.Holdout(args[1],args[2]);return;}
+if(args.Length==2&&args[0]=="--adaptive-benchmark"){AdaptivePhase2Checks.Benchmark(args[1]);return;}
+if(args.Length==3&&args[0]=="--adaptive-live"){await AdaptivePhase2Checks.Live(args[1],args[2]);return;}
 if(args.Length==1&&args[0]=="--rc6-e2e-cleanup"){Environment.ExitCode=Rc6ProcessChecks.Run(true);return;}
+if(args.Length==2&&args[0]=="--v151-live"){await V151Checks.Live(args[1]);return;}
+if(args.Length==1&&args[0]=="--v151-update"){
+    Environment.ExitCode=Rc6ProcessChecks.Run(currentVersion:"1.5.0",nextVersion:"1.5.1",temporary:true);
+    return;
+}
+if(args.Length==1&&args[0]=="--v152-update"){
+    Environment.ExitCode=Rc6ProcessChecks.Run(currentVersion:"1.5.1",nextVersion:"1.5.2",temporary:true);
+    return;
+}
+if(args.Length==1&&args[0]=="--v152-source"){
+    await Rc2HostedChecks.VerifyOfficialContracts();
+    return;
+}
 if(args.Length==2&&args[0]=="--dev4-research"){Environment.ExitCode=Dev4UpstreamChecks.Research(args[1]);return;}
 if(args.Length==2&&args[0]=="--dev4-reanalyze"){Environment.ExitCode=Dev4UpstreamChecks.Reanalyze(args[1]);return;}
 if(args.Length==1&&args[0]=="--rc6-e2e"){Environment.ExitCode=Rc6ProcessChecks.Run();return;}
+if(args.Length==1&&args[0]=="--v150-e2e"){
+    Environment.ExitCode=Rc6ProcessChecks.Run(currentVersion:"1.4.0",nextVersion:"1.5.0",temporary:true);
+    return;
+}
 if(args.Length>0&&args[0]=="--research-reshade-cli"){Environment.ExitCode=ReShadeCliResearch.Run(args.Skip(1).ToArray());return;}
 if(args.Length==2&&args[0]=="--root-lock-check"){try{using var operation=RootOperation.Enter(args[1]);Environment.ExitCode=0;}catch(IOException){Environment.ExitCode=23;}return;}
 
@@ -177,6 +205,40 @@ checks.AddRange(Upstream185Checks.All());
 checks.AddRange(Dev14Checks.All());
 checks.AddRange(Dev142Checks.All());
 checks.AddRange(Dev143Checks.All());
+checks.AddRange(Dev150ShellChecks.All());
+checks.AddRange(Dev152Checks.All());
+checks.AddRange(Dev153Checks.All());
+checks.AddRange(Dev154Checks.All());
+checks.AddRange(Dev155Checks.All());
+checks.AddRange(Dev156Checks.All());
+checks.AddRange(Dev157Checks.All());
+checks.AddRange(Dev158Checks.All());
+checks.AddRange(Dev159Checks.All());
+checks.AddRange(Dev1510Checks.All());
+checks.AddRange(V150Rc1Checks.All());
+checks.AddRange(V151Checks.All());
+checks.AddRange(Rc2HostedChecks.All());
+checks.AddRange(Rc3WizardChecks.All());
+checks.AddRange(AdaptivePhase2Checks.All());
+checks.AddRange(SemanticPhase3Checks.All());
+checks.AddRange(SemanticPhase3BChecks.All());
+checks.AddRange(SemanticPhase3CChecks.All());
+checks.AddRange(AdaptivePhase4AChecks.All());
+checks.AddRange(AdaptivePhase4BChecks.All());
+checks.AddRange(AdaptivePhase4CChecks.All());
+checks.AddRange(AdaptivePhase4DChecks.All());
+checks.AddRange(AdaptivePhase4EChecks.All());
+checks.AddRange(AdaptiveMilestone1Checks.All());
+checks.AddRange(AdaptivePhase5Checks.All());
+checks.AddRange(AdaptivePhase6Checks.All());
+checks.AddRange(AdaptivePhase61Checks.All());
+checks.AddRange(AdaptivePhase62Checks.All());
+checks.AddRange(AdaptivePhase63Checks.All());
+checks.AddRange(AdaptivePhase64Checks.All());
+checks.AddRange(AdaptivePhase65Checks.All());
+checks.AddRange(PrivateRc1Checks.All());
+checks.AddRange(PrivateRc2Checks.All());
+checks.Add(("rc4 hosted readiness distinguishes disk hashes from the cache and preserves valid scroll offsets",Rc3WizardChecks.Rc4Readiness));
 
 checks.Add(("rc9 provider-only change leaves identical Streamline files untouched and restores provider",ProviderOnlyCycle));
 checks.Add(("Windows symbolic link specifically is rejected (no junction fallback)",TransactionRejectsSymbolicLinkOnly));
@@ -205,6 +267,7 @@ foreach (var check in checks)
     catch (Exception ex) { failedChecks++; Console.WriteLine($"FAIL {check.Name}: {ex}"); }
 }
 Console.WriteLine($"Passed {checks.Count - skippedChecks - failedChecks} automated checks; failed {failedChecks}; skipped {skippedChecks}.");
+if(Environment.GetEnvironmentVariable("RENODX_PHASE2_METRICS") is {} metrics)AdaptivePhase2Checks.WriteMeasurements(metrics);
 WpfCheckHost.Close();
 Environment.ExitCode = failedChecks == 0 ? 0 : 1;
 

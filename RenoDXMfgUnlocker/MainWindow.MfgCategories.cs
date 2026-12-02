@@ -11,11 +11,11 @@ public partial class MainWindow
     private readonly System.Collections.ObjectModel.ObservableCollection<MfgUnlockSettingRow> displayedMfgRows=[];
     private MfgSettingsCategory mfgCategory=MfgSettingsCategory.General;
     private MfgSettingFilter settingsFilter;
-    private bool updatingSearchLabels;
+    private MfgSettingFilter filterBeforeFavorites;
+    private MenuItem? mfgFilterSummary;
     private bool pendingSearchRefresh;
     private bool pendingMfgUpdate;
     private bool SearchingAllCategories => settingsFilter != MfgSettingFilter.All || MfgSearchBox.Text.Trim().Length > 0;
-    private sealed record SettingsFilterChoice(MfgSettingFilter Filter, string Label);
 
     private bool MatchesSettingsSearch(MfgUnlockSettingRow row) =>
         MfgSettingsSearch.Matches(settingsFilter, MfgSearchBox.Text, LocalizedPresentation.Language,
@@ -39,6 +39,7 @@ public partial class MainWindow
 
     private void QueueMfgEditUpdate()
     {
+        lastPrelaunchSettings=null;
         if (pendingMfgUpdate) return;
         pendingMfgUpdate = true;
         // A TwoWay SelectedValue update can still be inside WPF Selector.SelectionChanger.End.
@@ -78,7 +79,8 @@ public partial class MainWindow
             + (UnknownSettingsPanel.Visibility == Visibility.Visible ? unknown.Length : 0);
         MfgSearchCount.Text = language.Format("Matching settings: {0}", resultCount);
         MfgSearchCount.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
-        MfgSearchClearButton.IsEnabled = searching;
+        MfgSearchClearButton.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
+        RefreshMfgFilterControls();
         MfgSearchStatus.Text = language.Lookup(displayedMfgRows.Count == 0 && unknownSettings.Length == 0
             ? "No settings loaded. Select a game, then scan its installed addon."
             : searching && resultCount == 0
@@ -93,16 +95,64 @@ public partial class MainWindow
     {
         var language = LocalizedPresentation.Language;
         MfgSearchLabel.Text = language.Lookup(MfgSettingsSearch.Prompt);
-        MfgSearchClearButton.Content = language.Lookup("Clear search and filters");
+        System.Windows.Automation.AutomationProperties.SetName(MfgSearchBox, MfgSearchLabel.Text);
+        MfgSearchBox.ToolTip = MfgSearchLabel.Text;
+        SetMfgActionLabel(MfgSearchClearButton, language.Lookup("Clear search and filters"));
         LocalizedPresentation.SetPreserveOriginal(MfgSearchLabel, true);
-        updatingSearchLabels = true;
-        try
-        {
-            MfgFilterBox.ItemsSource = Enum.GetValues<MfgSettingFilter>().Select(f => new SettingsFilterChoice(f, language.Lookup(MfgSettingsSearch.Label(f)))).ToArray();
-            MfgFilterBox.SelectedValue = settingsFilter;
-        }
-        finally { updatingSearchLabels = false; }
+        RefreshMfgFilterControls();
     }
+
+    private static void SetMfgActionLabel(Button button, string label)
+    {
+        button.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(button, label);
+    }
+
+    private void RefreshMfgFilterControls()
+    {
+        var language = LocalizedPresentation.Language;
+        var activeLabel = language.Lookup(MfgSettingsSearch.Label(settingsFilter));
+        SetMfgActionLabel(MfgFilterButton, language.Lookup("Filter settings") + " · " + activeLabel);
+        SetMfgActionLabel(MfgFavoritesButton, language.Lookup(settingsFilter == MfgSettingFilter.Favorites
+            ? "Leave favorite settings filter" : "Favorite settings"));
+        if (mfgFilterSummary is not null)
+            mfgFilterSummary.Header = activeLabel + " · " + MfgSearchCount.Text;
+
+        foreach (var item in MfgFilterButton.ContextMenu.Items.OfType<MenuItem>())
+        {
+            if (item.Tag is not MfgSettingFilter mode) continue;
+            item.Header = language.Lookup(MfgSettingsSearch.Label(mode));
+            item.IsChecked = mode == settingsFilter;
+        }
+        var active = (System.Windows.Media.Brush)FindResource("ShellAccentSurface");
+        var edge = (System.Windows.Media.Brush)FindResource("Purple");
+        var normal = (System.Windows.Media.Brush)FindResource("Panel2");
+        var line = (System.Windows.Media.Brush)FindResource("Line");
+        MfgFilterButton.Background = settingsFilter == MfgSettingFilter.All ? normal : active;
+        MfgFilterButton.BorderBrush = settingsFilter == MfgSettingFilter.All ? line : edge;
+        MfgFavoritesButton.Background = settingsFilter == MfgSettingFilter.Favorites ? active : normal;
+        MfgFavoritesButton.BorderBrush = settingsFilter == MfgSettingFilter.Favorites ? edge : line;
+    }
+
+    private void SetMfgFilter(MfgSettingFilter filter)
+    {
+        if (filter == MfgSettingFilter.Favorites && settingsFilter != MfgSettingFilter.Favorites)
+            filterBeforeFavorites = settingsFilter;
+        settingsFilter = filter;
+        RefreshMfgFilterControls();
+        QueueMfgSearchRefresh();
+    }
+
+    private void MfgFilterButton_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshMfgFilterControls();
+        var menu = MfgFilterButton.ContextMenu;
+        menu.PlacementTarget = MfgFilterButton;
+        menu.IsOpen = true;
+    }
+
+    private void MfgFavoritesButton_Click(object sender, RoutedEventArgs e) =>
+        SetMfgFilter(settingsFilter == MfgSettingFilter.Favorites ? filterBeforeFavorites : MfgSettingFilter.Favorites);
 
     private void InitializeMfgCategories()
     {
@@ -116,18 +166,23 @@ public partial class MainWindow
         XeMfgSettingsItemsControl.ItemsSource=null;
         CollectionViewSource.GetDefaultView(displayedMfgRows).Filter=VisibleMfgRow;
         CollectionViewSource.GetDefaultView(displayedMfgRows).GroupDescriptions.Add(new PropertyGroupDescription(nameof(MfgUnlockSettingRow.Group)));
+        var menu = MfgFilterButton.ContextMenu;
+        menu.PlacementTarget = MfgFilterButton;
+        var menuStyle = (Style)FindResource("MfgRowMenuItem");
+        mfgFilterSummary = new MenuItem { IsEnabled = false, Style = menuStyle };
+        menu.Items.Add(mfgFilterSummary);
+        foreach (var mode in Enum.GetValues<MfgSettingFilter>())
+        {
+            var item = new MenuItem { Tag = mode, IsCheckable = true, Style = menuStyle };
+            item.Click += (_, _) => SetMfgFilter(mode);
+            menu.Items.Add(item);
+        }
         MfgSearchBox.TextChanged += (_, _) => UpdateMfgSearchPresentation();
         MfgSearchClearButton.Click += (_, _) =>
         {
+            SetMfgFilter(MfgSettingFilter.All);
             MfgSearchBox.Clear();
-            MfgFilterBox.SelectedValue = MfgSettingFilter.All;
-            QueueMfgSearchRefresh();
-        };
-        MfgFilterBox.SelectionChanged += (_, _) =>
-        {
-            if (updatingSearchLabels || MfgFilterBox.SelectedValue is not MfgSettingFilter filter) return;
-            settingsFilter = filter;
-            QueueMfgSearchRefresh();
+            MfgSearchBox.Focus();
         };
         UpdateMfgSearchLabels();
         void RefreshLanguage(){UpdateMfgSearchLabels();UpdateMfgSettingsButtons();}
@@ -162,8 +217,17 @@ public partial class MainWindow
         UpdateSettingsCatalogPresentation();
         var language=LocalizedPresentation.Language;
         foreach(var (button,index) in CategoryButtons().Select((b,i)=>(b,i))){
-            var active=index==(int)mfgCategory;button.Background=SetupWizardView.Brush(active?"#493361":"#20222C");button.BorderBrush=SetupWizardView.Brush(active?"#A78BFA":"#393746");button.FontWeight=active?FontWeights.SemiBold:FontWeights.Normal;button.IsEnabled=!mfgSettingsBusy;
-            button.Content=language.Lookup(((MfgSettingsCategory)index).ToString());LocalizedPresentation.SetPreserveOriginal(button,true);
+            var active = index == (int)mfgCategory;
+            button.Background = active ? SetupWizardView.Brush("#493361") : System.Windows.Media.Brushes.Transparent;
+            button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+            button.IsEnabled = !mfgSettingsBusy;
+            if (button.Content is StackPanel segment && segment.Children[1] is TextBlock caption)
+            {
+                LocalizedPresentation.SetPreserveOriginal(caption, true);
+                caption.Text = language.Lookup(((MfgSettingsCategory)index).ToString());
+                System.Windows.Automation.AutomationProperties.SetName(button, caption.Text);
+            }
+            else button.Content = language.Lookup(((MfgSettingsCategory)index).ToString());
         }
         MfgCategoryDescription.Text=language.Lookup(mfgCategory switch {
             MfgSettingsCategory.General=>"Common options and generation method. Changes remain pending until Save.",
@@ -179,5 +243,5 @@ public partial class MainWindow
         LocalizedPresentation.RefreshGeneratedItems(MfgSettingsPage);
     }
     // Save always reads the full backing collections, never the currently filtered controls.
-    private (MfgSettingsDocument Doc,Dictionary<string,string> Changes)[] PendingMfgEdits()=>mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).Select(d=>(Doc:d,Changes:d.Rows.Where(r=>r.ProposedValue is not null&&d.Snapshot.Settings.First(s=>s.Definition.Key==r.Definition.Key).EffectiveValue!=r.ProposedValue).ToDictionary(r=>r.Definition.Key,r=>r.ProposedValue!,StringComparer.OrdinalIgnoreCase))).Where(e=>e.Changes.Count>0).ToArray();
+    private (MfgSettingsDocument Doc,Dictionary<string,string> Changes)[] PendingMfgEdits()=>mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).Select(d=>(Doc:d,Changes:d.Rows.Where(r=>r.HasPendingValue).ToDictionary(r=>r.Definition.Key,r=>r.ProposedValue??"",StringComparer.OrdinalIgnoreCase))).Where(e=>e.Changes.Count>0).ToArray();
 }

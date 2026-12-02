@@ -16,7 +16,7 @@ internal static class Dev143Checks
         yield return ("dev143 ReShade parent exit waits for clean handoff then rescans and unlocks", ReShadeCompletion);
         yield return ("dev143 profile library round-trip and history reject superseded transactions with identical bytes", History);
         yield return ("stable140 recovery conflict and history labels are composed from all eight locale resources", RecoveryLocalization);
-        yield return ("stable140 title bar fits all eight locales at minimum width without opening a window", TitleBarLayout);
+        yield return ("dev150 title and side navigation fit all eight locales with and without labels", TitleBarLayout);
     }
 
     private static void Check(bool accepted, string message)
@@ -35,39 +35,67 @@ internal static class Dev143Checks
                 using var window = new UnshownMainWindow();
                 var root = (FrameworkElement)window.Main.Content;
                 var appVersion = (TextBlock)window.Main.FindName("AppVersionText");
-                var nav = (Button)window.Main.FindName("HomeNavButton");
-                var size = new Size(window.Main.MinWidth, window.Main.MinHeight);
-                void Layout()
+                var rail = (StackPanel)window.Main.FindName("ShellNavigation");
+                var brand = (Grid)window.Main.FindName("ShellBrand");
+                var chrome = (StackPanel)window.Main.FindName("ShellWindowCommands");
+                var slash = (TextBlock)window.Main.FindName("ShellBrandSeparator");
+                var suffix = (TextBlock)window.Main.FindName("ShellBrandSuffix");
+                var logo = ((StackPanel)brand.Children[0]).Children.OfType<TextBlock>().First(t => t.Text == "RENO");
+                var update = (Button)window.Main.FindName("ApplicationUpdateBadge");
+                var minimize = (Button)window.Main.FindName("MinimizeWindowButton");
+                var maximize = (Button)window.Main.FindName("MaximizeRestoreButton");
+                var close = (Button)window.Main.FindName("CloseWindowButton");
+                var toggle = (Button)window.Main.FindName("ShellToggleButton");
+                var column = (ColumnDefinition)window.Main.FindName("ShellSidebarColumn");
+                var render = typeof(MainWindow).GetMethod("RenderShellNavigation", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                Check(suffix.FontSize == logo.FontSize && slash.FontSize == logo.FontSize &&
+                    suffix.FontWeight == FontWeights.SemiBold && suffix.Foreground.ToString() == "#FF777684" &&
+                    slash.Margin.Left >= 8 && slash.Margin.Right >= 8, "Title lost shared size or separator spacing.");
+                Check(new[] { update, minimize, maximize, close }.All(button => button.Focusable && button.Width == update.Width && button.Height == update.Height),
+                    "The title controls lost common dimensions or keyboard focus.");
+                Check(System.Windows.Automation.AutomationProperties.GetName(minimize) == language.Lookup("Minimize window") &&
+                    System.Windows.Automation.AutomationProperties.GetName(maximize) == language.Lookup("Maximize") &&
+                    System.Windows.Automation.AutomationProperties.GetName(close) == language.Lookup("Close window"),
+                    "Window commands lost accessible localization.");
+                foreach (var size in new[] { new Size(900, 650), new Size(1280, 800) })
                 {
-                    root.Measure(size);
-                    root.Arrange(new Rect(size));
-                    root.UpdateLayout();
+                    render.Invoke(window.Main, [size.Width]);
+                    Check(column.Width.Value == (size.Width < 1080 ? 66 : 190), "Automatic sidebar width.");
+                    for (var state = 0; state < 2; state++)
+                    {
+                        root.Measure(size);
+                        root.Arrange(new Rect(size));
+                        root.UpdateLayout();
+                        visit.Invoke(null, [root]);
+                        root.Measure(size);
+                        root.Arrange(new Rect(size));
+                        root.UpdateLayout();
+                        Check(suffix.Text == language.Lookup("MFG UNLOCKER"), "Title suffix not localized in " + culture);
+                        double X(FrameworkElement item) => item.TranslatePoint(new Point(0, 0), root).X;
+                        Check(X(suffix) + suffix.ActualWidth <= X(appVersion) + .5 &&
+                            X(appVersion) + appVersion.ActualWidth <= X(update) + .5 &&
+                            X(update) + update.ActualWidth <= X(chrome) + .5 &&
+                            X(brand) + brand.ActualWidth <= X(chrome) + .5, "Title overlaps window controls in " + culture);
+                        foreach (var button in rail.Children.OfType<Button>())
+                        {
+                            var label = (TextBlock)((Grid)button.Content).Children[1];
+                            Check(label.Visibility == (column.Width.Value == 66 ? Visibility.Collapsed : Visibility.Visible), "Navigation label visibility.");
+                            Check(System.Windows.Automation.AutomationProperties.GetName(button) == language.Lookup((string)button.Tag),
+                                "Sidebar item lost its accessible label in " + culture);
+                            Check(button.ActualWidth > 0 && button.ActualWidth <= column.Width.Value + .5,
+                                $"Sidebar button {button.Name} occupies {button.ActualWidth} DIP in a {column.Width.Value} DIP column ({culture}, {size}).");
+                        }
+                        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    }
+                    typeof(MainWindow).GetField("shellCollapsedPreference", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(window.Main, null);
                 }
-                appVersion.Text = "v1.4.0";
-                Layout();
-                var suffix = Descendants(root).OfType<TextBlock>().First(t=>t.Text=="  /  MFG UNLOCKER");
-                var brand = (StackPanel)suffix.Parent;
-                var logo = brand.Children.OfType<TextBlock>().First(t=>t.Text=="RENO");
-                var navigation = (WrapPanel)nav.Parent;
-                Check(suffix.FontSize==logo.FontSize && suffix.FontWeight==FontWeights.SemiBold &&
-                    suffix.Foreground.ToString()=="#FF777684" && suffix.VerticalAlignment==VerticalAlignment.Center,
-                    "Title typography changed beyond the requested size.");
-                visit.Invoke(null,[brand]);
-                visit.Invoke(null,[navigation]);
-                Layout();
-                double X(FrameworkElement item) => item.TranslatePoint(new Point(0,0),root).X;
-                Check(suffix.Text==language.Lookup("  /  MFG UNLOCKER"),"Title suffix was not localized for "+culture);
-                Check(X(suffix)+suffix.ActualWidth<=X(appVersion) && X(brand)+brand.ActualWidth<=X(navigation)+0.5 &&
-                    X(navigation)+navigation.ActualWidth<=root.ActualWidth+0.5, "Title overlaps version or navigation in "+culture);
-                foreach(var button in navigation.Children.OfType<Button>())
-                    Check(X(button)+button.ActualWidth<=root.ActualWidth+0.5, "Navigation overflows in "+culture);
             }
         }
         finally { language.SetCulture("en-US",false); }
     });
     private sealed class UnshownMainWindow : IDisposable
     {
-        internal MainWindow Main { get; } = new();
+        internal MainWindow Main { get; } = WpfCheckHost.CreateWindow();
         public void Dispose() => Main.Close();
     }
     private static void RecoveryLocalization()
@@ -138,14 +166,19 @@ internal static class Dev143Checks
         using var f = new Rc1SettingsChecks.Fixture("1.9.0", MfgDynamicSettingsCatalog.ReviewedFallback());
         var page = (FrameworkElement)f.Window.FindName("MfgSettingsPage");
         var items = (ItemsControl)f.Window.FindName("MfgSettingsItemsControl");
-        var filter = (ComboBox)f.Window.FindName("MfgFilterBox");
+        var filter = ((Button)f.Window.FindName("MfgFilterButton")).ContextMenu;
         var search = (TextBox)f.Window.FindName("MfgSearchBox");
         var group = new MfgSettingsGroupState(MfgSettingsGroup.Addon, LocalizedPresentation.Language);
         foreach(var row in f.Rows) row.GetType().GetProperty("Group")!.SetValue(row, group);
         page.Visibility = Visibility.Visible;
         void Drain() { Dispatcher.CurrentDispatcher.Invoke(() => {}, DispatcherPriority.ApplicationIdle); Measure(page); }
         void Select(MfgSettingFilter mode, string query)
-        { filter.SetCurrentValue(Selector.SelectedValueProperty, mode); search.Text = query; Drain(); }
+        {
+            var item = filter.Items.OfType<MenuItem>().Single(entry => Equals(entry.Tag, mode));
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            search.Text = query;
+            Drain();
+        }
         var enabled = f.Row("Enabled");
         enabled.GetType().GetProperty("IsFavorite")!.SetValue(enabled,true);
         typeof(MainWindow).GetField("mfgFavorites",BindingFlags.NonPublic|BindingFlags.Instance)!.SetValue(f.Window,

@@ -28,6 +28,6 @@ internal static class MfgUpstreamApprovalReview
     private static string Contract(UpstreamSettingFinding f)
     {
         var e=f.Definition!;
-        return JsonSerializer.Serialize(new{e.File,e.Section,e.Key,e.Type,e.Default,e.Values,e.Minimum,e.Maximum,e.Requires,e.Exclusions,e.RequiresRestart,e.Category,DefinitionDescription=e.Description,f.Label,SourceDescription=f.Description});
+        return JsonSerializer.Serialize(new{e.File,e.Section,e.Key,e.Type,e.Default,e.Values,e.Minimum,e.Maximum,e.Requires,e.Exclusions,e.RequiresRestart,e.Category,DefinitionDescription=e.Description});
     }
 }

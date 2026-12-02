@@ -1,4 +1,56 @@
 [
+  { "Culture": "fr-FR", "Key": "Information", "Reason": "The French and English labels share the same spelling." },
+  { "Culture": "es-ES", "Key": "Error", "Reason": "The Spanish and English labels share the same spelling." },
+  {
+    "Culture": "uk-UA",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "pl-PL",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "de-DE",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "es-ES",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "fr-FR",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "fr-FR",
+    "Key": "Transactions",
+    "Reason": "Native French label"
+  },
+  {
+    "Culture": "cs-CZ",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "pt-BR",
+    "Key": "NVIDIA Streamline",
+    "Reason": "NVIDIA product name"
+  },
+  {
+    "Culture": "fr-FR",
+    "Key": "Sources",
+    "Reason": "Native French label spelled the same as the English label"
+  },
+  {
+    "Culture": "fr-FR",
+    "Key": "Discussions",
+    "Reason": "Native French label spelled the same as the English label"
+  },
   {
     "Culture": "uk-UA",
     "Key": "EXE: {0}",
@@ -1798,5 +1850,40 @@
     "Culture": "pt-BR",
     "Key": "{0} · {1} · PID {2}",
     "Reason": "Technical identifier/product/opaque template"
+  },
+  {
+    "Culture": "uk-UA",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "pl-PL",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "de-DE",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "es-ES",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "fr-FR",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "cs-CZ",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
+  },
+  {
+    "Culture": "pt-BR",
+    "Key": "XeMFG DLSS-G",
+    "Reason": "Official upstream generation method name"
   }
 ]

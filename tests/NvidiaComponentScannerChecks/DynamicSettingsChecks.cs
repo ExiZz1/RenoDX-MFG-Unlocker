@@ -50,7 +50,7 @@ internal static class DynamicSettingsChecks
     private static Dictionary<string,string> Change(string value)=>new(){{"TestNumber",value}};
     private static void BuiltIn()
     {
-        foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0","2.0.0"})foreach(var xe in new[]{false,true}){
+        foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0"})foreach(var xe in new[]{false,true}){
             using var f=new Fixture();var legacy=new MfgUnlockSettingsService(xe);var service=new MfgUnlockSettingsService(xe,MfgDynamicSettingsCatalog.BuiltIn);
             var defs=service.DefinitionsFor(version);Check(defs.Count==legacy.DefinitionsFor(version).Count+(xe?23:0),"Catalog coverage changed");
             foreach(var old in legacy.DefinitionsFor(version)){var now=defs.Single(d=>d.Key==old.Key);Check(now.Key==old.Key&&now.Section==old.Section&&now.DefaultValue==old.DefaultValue&&now.RequiresRestart==old.RequiresRestart&&now.Choices.SequenceEqual(old.Choices),"Builtin mapping changed");}

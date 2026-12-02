@@ -64,6 +64,9 @@ internal static class MfgUserData
     internal static bool IsProfileNameValid(string? name) => name is { Length: > 0 and <= 80 } &&
         !string.IsNullOrWhiteSpace(name) && !name.Any(char.IsControl);
 
+    internal static string HistoryTarget(string exe) =>
+        MfgUnlockSettingsService.GetSha256(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(exe).ToUpperInvariant()));
+
     internal static bool MatchesHistoryFiles(string root, string executable, IReadOnlyList<BackupRestoreFilePreview> files)
     {
         var directory = Path.GetDirectoryName(executable)!;

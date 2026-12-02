@@ -9,10 +9,10 @@ public partial class MainWindow
 {
     private static string UiNumber(long value)=>value.ToString("N0",System.Globalization.CultureInfo.InvariantCulture);
     private bool wizardOperationBusy;
-    private bool LanguageChangeBlocked=>reshadeBusy || reshadeSession.BlocksChanges || intelSdkBusy || wizardOperationBusy || addonInstallBusy || mfgSettingsBusy || streamlineBusy || installOperationCancellation is not null;
-    private void ApplicationSettings_Click(object sender,RoutedEventArgs e)=>CreateLanguageDialog().ShowDialog();
+    private bool LanguageChangeBlocked=>recoveryBusy || reshadeBusy || reshadeSession.BlocksChanges || intelSdkBusy || wizardOperationBusy || addonInstallBusy || mfgSettingsBusy || streamlineBusy || installOperationCancellation is not null;
+    private void ApplicationSettings_Click(object sender,RoutedEventArgs e)=>OpenPreferencesPage();
     private void StyleLanguageChoice(Button button,bool selected){button.Background=SetupWizardView.Brush(selected?"#44305F":"#20212D");button.BorderBrush=SetupWizardView.Brush(selected?"#B18BEF":"#3B354A");button.BorderThickness=new Thickness(selected?2:1);}
-    private TextBlock ToolText(string text,int size=12)=>new(){Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,8,8),Foreground=(Brush)FindResource("Text")};
+    private TextBlock ToolText(string text,int size=13)=>new TextBlock {Text=text,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,4,8,8),Foreground=(Brush)FindResource("Text")}.WithType(size);
     private void ShowComponentDetails(string title,string text,Window? owner=null)=>CreateInfoDialog(title,ComponentDetailsContent(text),780,720,owner).ShowDialog();
     internal static string PlanAction(StreamlineComponentPlanEntry row)=>row.Action=="Blocked"?"Blocked":!row.IsSelected?(row.ExistingSha256 is not null && row.ExistingSha256.Equals(row.Sha256,StringComparison.OrdinalIgnoreCase)?"Unchanged":"Skipped"):row.Action switch {"New file"=>"Add","Replace existing"=>"Replace",_=>row.Action};
     private static bool? ShowNativeDialog(Microsoft.Win32.CommonDialog dialog,Window owner)
@@ -45,10 +45,12 @@ public partial class MainWindow
             var grid=new Grid {Margin=new Thickness(0,0,0,2)};foreach(var weight in new[]{2.1,1.1,1.1,1.4,.9})grid.ColumnDefinitions.Add(new(){Width=singleLineDetails&&weight==.9?GridLength.Auto:new GridLength(weight,GridUnitType.Star),MinWidth=singleLineDetails&&weight==.9?112:0});
             for(var i=0;i<cells.Length;i++){
                 FrameworkElement element;
-                if(!header && i==cells.Length-1){var button=new Button {Content="Details",Padding=new Thickness(8,6,8,6),Margin=new Thickness(4)};if(singleLineDetails){button.MinWidth=104;button.ContentTemplate=(DataTemplate)FindResource("SingleLineButtonLabel");}button.Click+=(_,_)=>details?.Invoke();element=button;}
-                else {var text=ToolText(!header&&headings[i] is "Installed version" or "Current Version" or "New Version"?TechnicalVersionDisplay.Format(cells[i]):cells[i],header?10:11);text.VerticalAlignment=VerticalAlignment.Center;if(header)text.Foreground=(Brush)FindResource("Purple");element=text;}
+                if(!header && i==cells.Length-1){var button=new Button {Content="Details",Padding=new Thickness(8,6,8,6),Margin=new Thickness(4)};if(singleLineDetails){button.MinWidth=104;button.VerticalAlignment=VerticalAlignment.Top;button.ContentTemplate=(DataTemplate)FindResource("SingleLineButtonLabel");}button.Click+=(_,_)=>details?.Invoke();element=button;}
+                else {var text=ToolText(!header&&headings[i] is "Installed version" or "Current Version" or "New Version"?TechnicalVersionDisplay.Format(cells[i]):cells[i],header?12:13);text.VerticalAlignment=VerticalAlignment.Center;if(header)text.Foreground=(Brush)FindResource("Purple");element=text;}
                 Grid.SetColumn(element,i);grid.Children.Add(element);
-            }return grid;
+            }
+            if (!header) grid.SetResourceReference(MinHeightProperty, "DensityRowHeight");
+            return grid;
         }
         table.Children.Add(Row(headings,true));foreach(var row in rows)table.Children.Add(new Border {Background=(Brush)FindResource("Panel2"),CornerRadius=new CornerRadius(7),Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,2,8,3),Child=Row(row.Cells,false,row.Details)});
         return table;

@@ -1,0 +1,57 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using System.IO;
+using System.Text.Json;
+using RenoDXMfgUnlocker;
+
+internal static class AdaptiveMilestone1Checks
+{
+    private const string Prefix="src/addons/mfgunlock/";
+    private static string Root=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static readonly List<object> Results=[];
+    private static Dictionary<string,string> Read(string input){using var j=JsonDocument.Parse(File.ReadAllText(input));return j.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!);}
+    private static Dictionary<string,string> Source()=>Read(Path.Combine(Root,"phase3/training/1.10.1.case.json"));
+    private static BoundaryRequest Backend()=>new("Hosted.Backend.PreferenceReader",BoundaryAdapter.BackendPreferenceReader,[new("ReadMode",Prefix+"backend_selection.hpp"),new("Effective",Prefix+"backend_selection.hpp")]);
+    private static BoundaryRequest Wanted()=>new("Hosted.Activation.Wanted",BoundaryAdapter.HostedActivationWanted,[new("Wanted",Prefix+"sl_host.hpp"),..Backend().Roots]);
+    private static void Check(bool v,string why){if(!v)throw new InvalidOperationException(why);}
+    private static void Save(){if(Environment.GetEnvironmentVariable("RENODX_MILESTONE1_RESULTS") is {} p)File.WriteAllText(p,JsonSerializer.Serialize(Results,new JsonSerializerOptions{WriteIndented=true}));}
+    internal static IEnumerable<(string Name,Action Run)> All(){
+        yield return("milestone1 scoped unsigned owner decision cannot authenticate a certificate or authorize writing",OwnerRecord);
+        yield return("milestone1 prelaunch settings inventory and restore requirements stay independent of unknown Hosted",Gates);
+        yield return("milestone1 resolved unrelated Wanted consumers do not invalidate the Hosted observation",Consumers);
+        yield return("milestone1 real module predicate change outside legacy fingerprint is detected without ownership permission",Module);
+        yield return("milestone1 new source declared numeric parameter is discovered while unknown range remains noneditable",NewSetting);
+    }
+    private static void OwnerRecord(){using var j=JsonDocument.Parse(File.ReadAllText(Path.Combine(Root,"milestone1/OWNER_DECISION_HOSTED_BACKEND.json")));var r=j.RootElement;var o=new ReviewAnalysisSession(Source()).Observe(Backend());
+        Check(r.GetProperty("decision").GetString()=="ApproveScoped"&&r.GetProperty("semanticIdentity").GetString()==o.Closure.Identity&&r.GetProperty("signature").ValueKind==JsonValueKind.Null&&!r.GetProperty("writePermissions").GetBoolean(),"Owner scope record differs");
+        var certificate=new OwnerReviewCertificate("unsigned-owner-decision-test",o.Island,ReviewBoundaryValidator.Epoch,o.Closure.Identity,ReviewApproval.Approved,[],[],["NoBinaryOrRuntimeAttestation"],[]);
+        var receipt=new ReviewApplicabilityService(new PendingOwnerReviewVerifier()).Evaluate(o,certificate);Check(receipt.State==ReviewApplicability.PendingOwnerApproval&&!receipt.AuthorizesWrite,"Unsigned decision bypassed authenticity");
+        Results.Add(new{Corpus="OwnerDecision",HumanDecision="ApproveScoped",CertificateAuthenticated=false,SourceComplete=o.Closure.Complete,OperationPermission=false});Save();}
+    private static void Gates(){
+        var observations=Enum.GetValues<PreparationEvidence>().ToDictionary(k=>k,_=>EvidenceSatisfaction.Satisfied);observations[PreparationEvidence.HostedSourceContract]=EvidenceSatisfaction.Unknown;observations[PreparationEvidence.LoaderAbi]=EvidenceSatisfaction.Unknown;observations[PreparationEvidence.SupportedBuildVariant]=EvidenceSatisfaction.Unknown;observations[PreparationEvidence.RuntimePrerequisites]=EvidenceSatisfaction.Unknown;
+        foreach(var operation in new[]{AdaptivePreparationOperation.Inventory,AdaptivePreparationOperation.BackendRead,AdaptivePreparationOperation.SettingsSave,AdaptivePreparationOperation.SdkPrepare,AdaptivePreparationOperation.Diagnostics,AdaptivePreparationOperation.Restore}){
+            var result=AdaptiveOperationRequirements.DescribeMissing(operation,observations);Check(result.RequirementsObserved&&!result.AuthorizesWrite,"Hosted unknown blocked independent "+operation);
+        }
+        var hosted=AdaptiveOperationRequirements.DescribeMissing(AdaptivePreparationOperation.HostedInstall,observations);Check(!hosted.RequirementsObserved&&hosted.Missing.Contains(PreparationEvidence.LoaderAbi)&&!hosted.AuthorizesWrite,"Hosted omitted critical ABI gate");
+        observations[PreparationEvidence.ApplicableTypedDescriptors]=EvidenceSatisfaction.Unknown;Check(!AdaptiveOperationRequirements.DescribeMissing(AdaptivePreparationOperation.SettingsSave,observations).RequirementsObserved,"Unknown setting received editing readiness");
+        observations[PreparationEvidence.ProcessStopped]=EvidenceSatisfaction.Unsatisfied;Check(AdaptiveOperationRequirements.DescribeMissing(AdaptivePreparationOperation.Restore,observations).Status=="Blocked","Restore lost process safety");
+        var source=AdaptiveCapabilityEngine.Evaluate([new("Reader",SourceCompatibility.AutomaticallySupported,[],[]),new("Hosted",SourceCompatibility.Unknown,[],[])],new("snapshot","BeforeGameLaunch","fixture",null,null,EvidenceSatisfaction.Unknown,EvidenceSatisfaction.Unknown,EvidenceSatisfaction.Unknown,RuntimeActivity.NotObserved,null));Check(source.Single(x=>x.Capability=="Reader").Source==SourceCompatibility.AutomaticallySupported&&source.All(x=>!x.AuthorizesWrite),"Source independence or shadow boundary lost");
+        Results.Add(new{Corpus="OperationProfiles",Operations=AdaptiveOperationRequirements.Profiles,UnknownHostedDoesNotBlockIndependentDescription=true,NewPermissions=0});Save();}
+    private static void Consumers(){var files=Source().Where(p=>p.Key==Prefix+"backend_selection.hpp"||p.Key==Prefix+"config_store.hpp"||p.Key==Prefix+"sl_host.hpp").ToDictionary(p=>p.Key,p=>p.Value);var name=Prefix+"independent_diagnostic.hpp";
+        files[name]="namespace Unrelated {bool Wanted(){return false;} void Trace(){if(Wanted()){} }}";var a=new ReviewAnalysisSession(files).Observe(Wanted());files[name]="namespace Unrelated {bool Wanted(){return false;} void Trace(){if(Wanted()){int independent=1;} }}";var b=new ReviewAnalysisSession(files).Observe(Wanted());
+        Check(a.Closure.Identity==b.Closure.Identity&&a.Closure.Inventory.Any(f=>f.Category=="ExcludedOtherConsumer")&&!b.Closure.Complete,"Unrelated same-name function invalidated Hosted or granted completeness");
+        Results.Add(new{Corpus="ConsumerIsolation",UnrelatedChangeInvalidates=false,WholeActivationComplete=false});Save();}
+    private static void Module(){var files=Source();var member=Prefix+"sl_module.hpp";var capsule=new Dictionary<string,string>{{member,files[member]}};var a=new ReviewAnalysisSession(capsule);var old=ModuleObservationSemantics.Read(a.Index).Single(p=>p.Modules.Length==2);
+        capsule[member]=capsule[member].Replace("!= nullptr && GetModuleHandleW","!= nullptr || GetModuleHandleW",StringComparison.Ordinal);var b=new ReviewAnalysisSession(capsule);var changed=ModuleObservationSemantics.Read(b.Index).Single(p=>p.Modules.Length==2);
+        Check(old.Complete&&changed.Complete&&old.Identity!=changed.Identity&&old.Truth!=changed.Truth,"Critical module predicate change missed");Check(!FrameGenerationContract.SourcePaths.Contains("sl_module.hpp"),"Historical fingerprint scope changed");
+        var hypothetical=new Dictionary<string,string>(files){[member]=capsule[member]};Check(FrameGenerationContract.SourcePaths.All(p=>files[Prefix+p]==hypothetical[Prefix+p]),"Mutation unexpectedly changed old nine-file inputs");
+        Results.Add(new{Corpus="ModuleChange",OldTruth=old.Truth,NewTruth=changed.Truth,Detected=true,OldNineFilesUnchanged=true,ProofScope="BooleanApiObservationOnly",OwnershipAndCallbackSafety="Incomplete"});Save();}
+    private static void NewSetting(){var files=Source();var member=Prefix+"advanced_settings.hpp";const string row="  {L\"XeFG\",L\"MilestoneFutureCount\",Str::kFlipMeteringLeadUs_c51c,Str::kHowEarlyFramesAreHanded_040c,L\"2\",MFGUNLOCK_NUMBER(0,8)},\n";
+        files[member]=files[member].Replace("inline constexpr Option kXeMfg[]{","inline constexpr Option kXeMfg[]{\n"+row,StringComparison.Ordinal);var analysis=MfgUpstreamSettingsAnalyzer.Analyze(new("1.10.1",new string('a',40),files));var found=analysis.Findings.Single(f=>f.Key=="MilestoneFutureCount");
+        Check(found.Definition is {} d&&d.Default=="2"&&d.Minimum==0&&d.Maximum==8,"Supported future metadata did not produce a typed definition");
+        files[member]=files[member].Replace("MFGUNLOCK_NUMBER(0,8)","MFGUNLOCK_NUMBER(UnknownMinimum(),8)",StringComparison.Ordinal);var partial=MfgUpstreamSettingsAnalyzer.Analyze(new("1.10.1",new string('a',40),files));Check(!partial.Editable.Any(f=>f.Key=="MilestoneFutureCount"),"Unknown range became editable");
+        Results.Add(new{Corpus="NewSetting",SyntheticSourceDerivedKey="MilestoneFutureCount",TypedMetadata=true,UnknownRangeEditable=false,NoIniWrites=true,LabelsReusedForFixtureOnly=true});Save();}
+    internal static void Case(string input,string tag,string output){var source=Read(input);var watch=Stopwatch.StartNew();var session=new ReviewAnalysisSession(source);var backend=session.Observe(Backend());var activation=session.Observe(Wanted());var semantics=session.Semantics();var hosted=HostedCapabilityObservations.Read(session);var upstream=MfgUpstreamSettingsAnalyzer.Analyze(new(tag,new string('a',40),source));
+        var moduleRefs=source.SelectMany(p=>p.Value.Split('\n').Select((line,i)=>new{File=p.Key,Line=i+1,Text=line})).Where(p=>p.Text.Contains("g_rehook",StringComparison.Ordinal)||p.Text.Contains("slmodule::",StringComparison.Ordinal)).ToArray();
+        var record=new{Tag=tag,session.InputIdentity,BackendComplete=backend.Closure.Complete,BackendIdentity=backend.Closure.Identity,HumanDecision="ApproveScopedRecord",CertificateTrust="UnsignedNotAuthenticated",ActivationComplete=activation.Closure.Complete,ActivationOpen=activation.Closure.OpenCriticalLinks,ActivationFacts=activation.Closure.Inventory,ModulePredicates=semantics.ModulePredicates,ModuleReferences=moduleRefs,Settings=new{upstream.Status,upstream.DeclarationCount,upstream.ParsedCount,TypedDefinitions=upstream.Findings.Count(f=>f.Definition is not null),ContextualDeclarations=upstream.Findings.Count(f=>f.IsContextual),NonExtensionFindings=upstream.Findings.Count(f=>f.Definition is null),UnresolvedDiscoveries=upstream.Findings.Count(f=>f.DeclaredMetadata is null&&f.Definition is null),ContextualKeys=upstream.Findings.Where(f=>f.IsContextual).Select(f=>f.Section+"/"+f.Key).ToArray()},Hosted=hosted.Select(h=>new{h.Mechanism,h.Observation.Closure.Complete,Certificate=h.Applicability.State.ToString(),Open=h.Observation.Closure.OpenCriticalLinks}),SemanticSettings=semantics.Settings.Length,SemanticMetadataComplete=semantics.Settings.Count(s=>s.MetadataComplete),Dependencies=semantics.Dependencies,session.ParseCount,ElapsedMs=watch.Elapsed.TotalMilliseconds,ProductionPermissions=0};File.WriteAllText(output,JsonSerializer.Serialize(record,new JsonSerializerOptions{WriteIndented=true}));Console.WriteLine(tag+": backend="+record.BackendComplete+", typed="+record.Settings.TypedDefinitions+", Hosted approvals=0");}
+}

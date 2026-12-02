@@ -50,10 +50,12 @@ public sealed class NvidiaComponentScanner
             return NvidiaComponentScanResult.Failed("The selected executable is missing or unavailable.");
 
         string root;
+        string hosted;
         try
         {
             var fullExePath = Path.GetFullPath(executablePath);
             var exeDirectory = Path.GetDirectoryName(fullExePath) ?? string.Empty;
+            hosted=Path.Combine(exeDirectory,HostedStreamlineInstaller.Folder);
             root = exeDirectory;
             if (!string.IsNullOrWhiteSpace(installationRootPath))
             {
@@ -70,6 +72,11 @@ public sealed class NvidiaComponentScanner
         if (root.Length == 0 || !fileSystem.DirectoryExists(root))
             return NvidiaComponentScanResult.Failed("The executable folder does not exist or cannot be accessed.");
 
+        var inventoryCandidates = new List<string>();
+        if (fileSystem is PhysicalNvidiaComponentFileSystem) {
+            try { EvidencePolicy.SafePath(root); EvidencePolicy.SafePath(executablePath); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { return NvidiaComponentScanResult.Failed("Unsafe inventory scope: " + ex.Message); }
+        }
         var pathsByName = ComponentNames.ToDictionary(name => name, _ => new List<string>(), StringComparer.OrdinalIgnoreCase);
         var warnings = new List<string>();
         var pending = new Stack<string>();
@@ -94,7 +101,12 @@ public sealed class NvidiaComponentScanner
                 foreach (var file in fileSystem.EnumerateFiles(directory))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
+                    if (fileSystem is PhysicalNvidiaComponentFileSystem) {
+                        try { EvidencePolicy.SafePath(file); }
+                        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { warnings.Add("Inventory excludes an unsafe file: " + file); continue; }
+                    }
                     var name = Path.GetFileName(file);
+                    if (inventoryCandidates.Count < UnifiedGameInventory.MaximumFiles && Path.GetExtension(file).ToLowerInvariant() is ".dll" or ".addon64" or ".ini" or ".log") inventoryCandidates.Add(file);
                     if (pathsByName.TryGetValue(name, out var matches)) matches.Add(file);
                 }
             }
@@ -149,7 +161,8 @@ public sealed class NvidiaComponentScanner
                 var hasVersion = !string.IsNullOrWhiteSpace(version);
                 var fullPath = Path.GetFullPath(path);
                 var isBackup = IsBackupPath(fullPath);
-                var location = isBackup ? "Backup copy" : IsRootFile(root, fullPath) ? "Game root" : "Game subfolder";
+                var location = isBackup ? "Backup copy" : string.Equals(Path.GetDirectoryName(fullPath),hosted,StringComparison.OrdinalIgnoreCase)
+                    ? "Addon-hosted Streamline" : IsRootFile(root, fullPath) ? "Game root" : "Game subfolder";
                 long? size = null;
                 string? sha256 = null;
                 try
@@ -164,7 +177,19 @@ public sealed class NvidiaComponentScanner
             }
         }
 
-        return new NvidiaComponentScanResult(root, entries, warnings, scannedDirectories, null);
+        var result = new NvidiaComponentScanResult(root, entries, warnings, scannedDirectories, null);
+        if (fileSystem is PhysicalNvidiaComponentFileSystem) {
+            try {
+                var context = GameContext.Create(root, executablePath);
+                var inventory = UnifiedGameInventory.Capture(context, inventoryCandidates, cancellationToken);
+                result = result with { Inventory = inventory, InventoryAgreesWithLegacy = UnifiedGameInventory.ShadowMatchesLegacy(inventory, result),
+                    Entries=result.Entries.Select(e=>e with {Observation=inventory.Files.FirstOrDefault(f=>f.Path.Equals(e.Path,StringComparison.OrdinalIgnoreCase))}).ToArray() };
+            } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) {
+                // Shadow inventory cannot remove the established scanner's results or grant permissions.
+                result = result with { InventoryAgreesWithLegacy = false };
+            }
+        }
+        return result;
     }
 
     private static bool IsWithinRoot(string path, string root)
@@ -226,11 +251,12 @@ public sealed record NvidiaComponentDisplay(
 
 public sealed record NvidiaComponentEntry(string Name, string Status, string Version, string Path, string Location, bool IsBackup, long? SizeBytes = null, string? Sha256 = null)
 {
+    internal FileObservation? Observation {get;init;}
     public string RelativePath {get;init;}="";
     public string DisplayVersion=>TechnicalVersionDisplay.Format(Version);
     public string DisplayLocation=>Location+(RelativePath.Length==0?"":" · "+RelativePath);
     public string IntegritySummary => SizeBytes is long size && Sha256 is not null
-        ? $"Size: {size:N0} bytes · SHA-256: {Sha256}"
+        ? $"Size: {size:N0} bytes · SHA-256: {Sha256}" + (Observation is {} o ? "\n" + InventoryPresentation.Describe(o) : "")
         : "Size / SHA-256 unavailable";
 }
 
@@ -241,6 +267,8 @@ public sealed record NvidiaComponentScanResult(
     int ScannedDirectories,
     string? Error)
 {
+    internal GameFileInventory? Inventory { get; init; }
+    internal bool InventoryAgreesWithLegacy { get; init; }
     public int FoundCopies => Entries.Count(entry => entry.Status == "Found");
     public IReadOnlyList<string> PotentialConflicts => Entries
         .Where(entry => entry.Status == "Found" && !entry.IsBackup)

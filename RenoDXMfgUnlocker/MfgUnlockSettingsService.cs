@@ -19,7 +19,10 @@ public sealed record MfgUnlockSettingDefinition(
     internal string MetadataTrust {get;init;}="Built-in reviewed metadata";
 }
 
-public sealed record MfgUnlockSettingChoice(string Value, string Label);
+public sealed record MfgUnlockSettingChoice(string Value, string Label)
+{
+    internal bool IsOriginal { get; init; }
+}
 
 public sealed record MfgUnlockSettingState(
     MfgUnlockSettingDefinition Definition,
@@ -42,6 +45,7 @@ public sealed record MfgUnlockSettingsSnapshot(
     bool HasUtf8Bom,
     string CatalogIdentity = "legacy")
 {
+    internal FrameGenerationContract? FrameGenerationContract { get; init; }
     public IReadOnlyList<MfgUnknownSetting> UnknownSettings { get; init; } = [];
 }
 
@@ -59,6 +63,10 @@ public sealed class MfgUnlockSettingsService
     public void UseCatalog(MfgDynamicSettingsCatalog catalog)=>Catalog=catalog??throw new ArgumentNullException(nameof(catalog));
     public string ConfigFileName=>xeFg?"MFGAdaUnlock.ini":"ReShade.ini";
     public string ConfigSection=>xeFg?"XeFG":SectionName;
+    private bool addFrameGenerationOnly;
+    private FrameGenerationContract? frameGenerationContract;
+    internal static MfgUnlockSettingsService ForReviewedAddFrameGeneration(FrameGenerationContract? contract=null) =>
+        new(true) { addFrameGenerationOnly=true,frameGenerationContract=contract };
     public bool SupportsVersion(string? version)=>MfgSettingsCapabilityCatalog.CanWrite(version,xeFg);
     public const string SectionName = "RenoDX.MFGUnlock";
     public const string SupportedAddonVersion = ">=1.6.0 (feature-dependent)";
@@ -76,13 +84,27 @@ public sealed class MfgUnlockSettingsService
     ];
 
     public IReadOnlyList<MfgUnlockSettingDefinition> Definitions => xeFg?DefinitionsFor("1.7.0.0"):definitions;
-    public IReadOnlyList<MfgUnlockSettingDefinition> DefinitionsFor(string version)=>[..LegacyDefinitionsFor(version),..Catalog.Definitions(ConfigFileName,version)];
+    public IReadOnlyList<MfgUnlockSettingDefinition> DefinitionsFor(string version) =>
+        [..LegacyDefinitionsFor(version),..Catalog.Definitions(ConfigFileName,version).Where(d=>!RetiredInAddon(version,d))];
+
+    // The 1.10.0 runtime removed these settings. Omit their editors and reject profile writes;
+    // the INI reader preserves any older user values as unknown text.
+    private static readonly HashSet<string> RetiredXeFgKeys = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "MeteredQueueAhead", "SdkDeadlines", "XeFGFlipQueueBufferPct", "XeFGFlipQueueFirst"
+    };
+    private bool RetiredInAddon(string version,MfgUnlockSettingDefinition definition) =>
+        xeFg && SectionFor(definition).Equals("XeFG",StringComparison.OrdinalIgnoreCase)
+        && RetiredXeFgKeys.Contains(definition.Key)
+        && MfgSettingsCapabilityCatalog.TryStableVersion(version,out var installed) && installed>=new Version(1,10,0,0);
     private IReadOnlyList<MfgUnlockSettingDefinition> LegacyDefinitionsFor(string version)=>xeFg?[
         Bool("Vulkan","Vulkan XeMFG (experimental)","Experimental Vulkan needs ReShade Vulkan addon support and game DLSS SR/RR inputs. Set 0 if this path fails; restart required.","1"),
         Bool("VulkanPresentMetering","Vulkan present metering","Uses NVIDIA present metering only where the driver offers it and VSync is off. Read at Vulkan initialization.","1"),
         Bool("XeFGFlipQueue","XeMFG flip queue (experimental)","Optional queue experiment; upstream reports a latency cost. Keep off unless comparing pacing.","0"),
         Bool("UIStabilization","HUD stabilization (experimental)","Experimental static HUD stabilization. Moving or transparent HUD elements still interpolate. The original addon panel controls this live.","0"),
-        ..(HasGenerationMethods(version)?GenerationDefinitions:[])
+        ..(HasGenerationMethods(version)?GenerationDefinitions.Select(d=>DescribeGenerationDefinition(d,version)):[]),
+        ..(addFrameGenerationOnly&&HostedStreamlineInstaller.ReviewedAddon(version,frameGenerationContract)
+            ? new[]{Bool("AddFrameGeneration","Add Frame Generation","Apply after restart.","0") with {Section="DLSSG"}} : [])
     ]:MfgSettingsCapabilityCatalog.Displays17Keys(version) ? [..definitions,Bool("Rtx50QualityFixes","RTX 50 quality fixes (experimental)","RTX 50 only: experimental validated warp-blend fix. Off by default; field testing is still required.","0")] : definitions;
 
     private string? CanonicalValue(MfgUnlockSettingDefinition definition,string raw)
@@ -105,6 +127,14 @@ public sealed class MfgUnlockSettingsService
         new("ForceBorderless","DLSS-G borderless window","Serves the DLSS-G window as borderless. Read at startup; does not create a Frame Generation integration.","0",true,[new("0","Off"),new("1","On")],"DLSSG"),
         Bool("XeFGStock2xModel","Intel stock 2x model","Experimental: Intel's stock model supports only 2x. Above 2x, generation does not start. Restart required.","0")
     ];
+    internal static string XeMfgDlssGLabel(string? version)=>MfgSettingsCapabilityCatalog.UsesXeMfgDlssGName(version)
+        ?"XeMFG DLSS-G":"XeMFG via DLSS-G (XMX, experimental)";
+    private static MfgUnlockSettingDefinition DescribeGenerationDefinition(MfgUnlockSettingDefinition definition,string version) =>
+        definition.Key=="XmxGenerator" && MfgSettingsCapabilityCatalog.UsesXeMfgDlssGName(version)
+            ? definition with {
+                Label=XeMfgDlssGLabel(version),
+                Description="XeMFG DLSS-G uses Intel's generator with NVIDIA presentation. It needs supported game inputs and runtime files. Vulkan support is experimental. Restart to apply."
+            } : definition;
     internal static bool XmxSelected(IEnumerable<MfgUnlockSettingState> settings)=>settings.Any(s=>s.Definition.Key=="Selected"&&s.IsValid&&s.EffectiveValue=="DLSSG")&&settings.Any(s=>s.Definition.Key=="XmxGenerator"&&s.IsValid&&s.EffectiveValue=="1");
     internal static bool NvidiaGeneratorOnly(string key)=>key is "TemporalFix" or "BlackwellFrameworkKernels" or "ExperimentalAdaptiveQuality" or "Rtx50QualityFixes";
 
@@ -132,7 +162,9 @@ public sealed class MfgUnlockSettingsService
         }).ToArray();
 
         return new(config, root, addonVersion ?? string.Empty, supported, exists,
-            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes, states, newline, bom,Catalog.Identity) {UnknownSettings=DiscoverUnknown(text,states)};
+            Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes, states, newline, bom,Catalog.Identity) {
+                UnknownSettings=DiscoverUnknown(text,states),FrameGenerationContract=frameGenerationContract
+            };
     }
 
     private IReadOnlyList<MfgUnknownSetting> DiscoverUnknown(string text,IReadOnlyList<MfgUnlockSettingState> known)
@@ -174,6 +206,9 @@ public sealed class MfgUnlockSettingsService
         if (!currentHash.Equals(snapshot.ContentSha256, StringComparison.OrdinalIgnoreCase))
             throw new IOException(ConfigFileName+" changed after the settings preview. Reload it and review the new values before saving.");
 
+        if(addFrameGenerationOnly && (!HostedStreamlineInstaller.ReviewedAddon(snapshot.AddonVersion,frameGenerationContract)
+            || changes.Keys.Any(k=>k!="AddFrameGeneration")))
+            throw new InvalidDataException("Only the reviewed Add Frame Generation setting can be written in this workflow.");
         foreach (var (key, value) in changes)
         {
             var definition = DefinitionsFor(snapshot.AddonVersion).FirstOrDefault(item => item.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
@@ -273,6 +308,37 @@ public sealed class MfgUnlockSettingsService
         }
         if (File.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
             throw new InvalidDataException(ConfigFileName+" is a reparse point; no change was made.");
+    }
+
+    internal IReadOnlyList<RecoverySettingChange> DescribeRecoveryChanges(RecoveryConfigSnapshot snapshot, string version)
+    {
+        var before = Decode(snapshot.Before, HasBom(snapshot.Before));
+        var after = Decode(snapshot.After, HasBom(snapshot.After));
+        var changes = new List<RecoverySettingChange>();
+        foreach (var group in DefinitionsFor(version).GroupBy(SectionFor))
+        {
+            Dictionary<string, string> original;
+            Dictionary<string, string> installed;
+            try
+            {
+                original = ParseSection(before, group.Key);
+                installed = ParseSection(after, group.Key);
+            }
+            catch (InvalidDataException) { continue; }
+            foreach (var setting in group)
+            {
+                string? Canonical(Dictionary<string, string> values) => values.TryGetValue(setting.Key, out var raw)
+                    ? CanonicalValue(setting, raw)
+                    : null;
+                var oldValue = Canonical(original);
+                var newValue = Canonical(installed);
+                if ((oldValue is null && original.ContainsKey(setting.Key)) ||
+                    (newValue is null && installed.ContainsKey(setting.Key)) || oldValue == newValue)
+                    continue;
+                changes.Add(new(setting, group.Key, snapshot.Path, oldValue, newValue));
+            }
+        }
+        return changes;
     }
 
     private Dictionary<string, string> ParseSection(string text,string sectionName)

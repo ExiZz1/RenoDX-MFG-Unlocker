@@ -19,7 +19,7 @@ public partial class MainWindow
             if(GenerationModePanel.Children.Count==0){
             var modes=new WrapPanel();
             foreach(var pair in new[]{("DLSSG","NVIDIA DLSS-G"),("XeMFG","Intel XeMFG (CUDA)"),("XMX","XeMFG via DLSS-G (XMX, experimental)")}){
-                var button=new Button{Content=pair.Item2,Tag=pair.Item1,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,0,7,6)};
+                var button=new Button{Content=pair.Item2,Tag=pair.Item1,MinHeight=36,Padding=new Thickness(12,6,12,6),Margin=new Thickness(0,0,7,5)};
                 button.Click+=(_,_)=>{if(button.IsEnabled)SelectGenerationMethod(pair.Item1);};
                 modes.Children.Add(button);
             }
@@ -28,9 +28,11 @@ public partial class MainWindow
             GenerationModePanel.Children.Add(ToolText(""));
             }
             foreach(var button in ((WrapPanel)GenerationModePanel.Children[0]).Children.OfType<Button>()){
-                button.Content=LocalizedPresentation.Language.Lookup((string)button.Tag switch{"DLSSG"=>"NVIDIA DLSS-G","XeMFG"=>"Intel XeMFG (CUDA)",_=>"XeMFG via DLSS-G (XMX, experimental)"});
+                button.Content=LocalizedPresentation.Language.Lookup((string)button.Tag switch{"DLSSG"=>"NVIDIA DLSS-G","XeMFG"=>"Intel XeMFG (CUDA)",_=>xmx.Definition.Label});
                 button.IsEnabled=backend.CanEdit&&xmx.CanEdit&&!AnyFileOperationBusy;
-                button.Background=SetupWizardView.Brush(selected==(string)button.Tag?"#493361":"#20222C");
+                var active = selected == (string)button.Tag;
+                button.Background = SetupWizardView.Brush(active ? "#493361" : "#20222C");
+                button.BorderBrush = SetupWizardView.Brush(active ? "#A78BFA" : "#343642");
             }
             foreach(var row in mfgSettingRows){
                 var locked=selected=="XMX"&&MfgUnlockSettingsService.NvidiaGeneratorOnly(row.Definition.Key);
@@ -46,7 +48,7 @@ public partial class MainWindow
         var info=snapshot is null?null:GenerationMethodPresenter.Describe(snapshot,xeMfgSettingRows.ToDictionary(r=>r.Definition.Key,r=>r.ProposedValue,StringComparer.Ordinal));
         var card=(Border)GenerationModePanel.Children[1];card.Tag=info;
         var language=LocalizedPresentation.Language;var body=new StackPanel();var output=body;
-        void Text(string text,bool technical=false){var label=ToolText(text,12);LocalizedPresentation.SetPreserveOriginal(label,true);if(technical)label.FontFamily=new System.Windows.Media.FontFamily("Consolas");output.Children.Add(label);}
+        void Text(string text,bool technical=false){var label=ToolText(text,12);label.Margin=new Thickness(0,1,0,4);LocalizedPresentation.SetPreserveOriginal(label,true);if(technical)label.FontFamily=new System.Windows.Media.FontFamily("Consolas");output.Children.Add(label);}
         void Heading(string key){var label=ToolText(language.Lookup(key),12);label.FontWeight=FontWeights.SemiBold;label.Foreground=SetupWizardView.Brush("#CDB4EF");label.Margin=new Thickness(0,10,0,4);LocalizedPresentation.SetPreserveOriginal(label,true);output.Children.Add(label);}
         if(info is null)Text(language.Lookup("Generation values are unavailable or invalid. Reload the reviewed configuration."));
         else {
@@ -54,6 +56,8 @@ public partial class MainWindow
             Text(language.Format("Saved method: {0}",language.Lookup(info.SavedMethod)));
             Text(language.Lookup(info.Pending?"Unsaved configuration change":info.DefaultsInUse?"Addon defaults in use; no generation-method change is pending.":"Matches saved configuration; no generation-method change is pending."));
             Text(language.Lookup(info.Description));
+            if(MfgSettingsCapabilityCatalog.UsesXeMfgDlssGName(snapshot?.AddonVersion))
+                Text(language.Lookup("Add Frame Generation is configured in the DLL setup wizard. Check the game-owned or hosted requirements there."));
             Text(language.Lookup("Saving updates configuration only. Restart the game. No DLLs are installed and no runtime activity is verified."));
             if(PendingNvidiaEditsBlockedByXmx())Text(language.Lookup(PendingXmxConflict));
             var details=new Expander{Header=language.Lookup("Technical Details"),IsExpanded=generationTechnicalExpanded,Margin=new Thickness(0,6,0,0),Foreground=SetupWizardView.Brush("#CDB4EF")};

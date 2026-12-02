@@ -4,7 +4,7 @@ namespace RenoDXMfgUnlocker;
 
 public partial class MainWindow
 {
-    private readonly MfgUpstreamReleaseNotice upstreamReleaseNotice=new();
+    private readonly MfgUpstreamReleaseNotice upstreamReleaseNotice;
     private readonly CancellationTokenSource upstreamNoticeLifetime=new();
     private string? latestUpstreamNotice;
     private void InitializeUpstreamReleaseNotice()

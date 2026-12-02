@@ -13,7 +13,7 @@ internal static class GameExecutableSelection
                 var full=Path.GetFullPath(path);var relative=Path.GetRelativePath(Path.GetFullPath(root),full);
                 if(Path.IsPathRooted(relative)||relative==".."||relative.StartsWith(".."+Path.DirectorySeparatorChar)||!File.Exists(full)||!full.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))return false;
                 StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(full)!,full);return true;
-            }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or ArgumentException){return false;}
+            }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidDataException){return false;}
         }
         if(confirmed is not null&&Safe(confirmed))return Path.GetFullPath(confirmed);
         var eligible=candidates.Where(Safe).Where(p=>!ExecutableCandidatePolicy.IsAuxiliary(Path.GetFileName(p))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -33,7 +33,9 @@ internal static class GameExecutableSelection
 
 internal sealed class ApplicationPreferences
 {
-    private sealed record Data(bool CheckUpdatesAtLaunch,Dictionary<string,string> Executables);
+    private sealed record Data(bool CheckUpdatesAtLaunch,Dictionary<string,string> Executables,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        JsonElement? Appearance = null, JsonElement? LibraryList = null, JsonElement? SteamArtworkOnline = null);
     private readonly string path;
     private Data data=new(false,new(StringComparer.OrdinalIgnoreCase));
     internal ApplicationPreferences(string? path=null) {
@@ -42,10 +44,16 @@ internal sealed class ApplicationPreferences
             StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(this.path)!,this.path);
             if(new FileInfo(this.path).Length>262144)return;
             var saved=JsonSerializer.Deserialize<Data>(File.ReadAllText(this.path));
-            if(saved?.Executables is not null)data=new(saved.CheckUpdatesAtLaunch,new(saved.Executables,StringComparer.OrdinalIgnoreCase));
+            if(saved?.Executables is not null)data=saved with { Executables = new(saved.Executables,StringComparer.OrdinalIgnoreCase) };
         }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException){}
     }
+    internal AppearanceSettings Appearance => AppearanceSettings.Read(data.Appearance);
+    internal void SetAppearance(AppearanceSettings value) => Save(data with { Appearance = value == AppearanceSettings.Default ? null : value.ToJson() });
     internal bool CheckUpdatesAtLaunch=>data.CheckUpdatesAtLaunch;
+    internal bool LibraryList => data.LibraryList is { ValueKind: JsonValueKind.True };
+    internal bool SteamArtworkOnline => data.SteamArtworkOnline is { ValueKind: JsonValueKind.True };
+    internal void SetLibraryList(bool enabled) => Save(data with { LibraryList = JsonSerializer.SerializeToElement(enabled) });
+    internal void SetSteamArtworkOnline(bool enabled) => Save(data with { SteamArtworkOnline = JsonSerializer.SerializeToElement(enabled) });
     internal string? ConfirmedExe(string root)=>data.Executables.GetValueOrDefault(Path.GetFullPath(root));
     internal void SetUpdateCheck(bool enabled)=>Save(data with {CheckUpdatesAtLaunch=enabled});
     internal void ConfirmExe(string root,string exe) {

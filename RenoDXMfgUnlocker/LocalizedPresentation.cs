@@ -17,6 +17,8 @@ public static class LocalizedPresentation
         public bool Updating;
         public EventHandler? GeneratorHandler;
         public EventHandler? PopupHandler;
+        public bool VisitPending;
+        public bool Tracked;
     }
     private static readonly ConditionalWeakTable<DependencyObject,Entry> entries=new();
     private static readonly List<WeakReference<FrameworkElement>> live=[];
@@ -34,7 +36,7 @@ public static class LocalizedPresentation
     public static bool GetPreserveOriginal(DependencyObject obj)=>(bool)obj.GetValue(PreserveOriginalProperty);
     public static void Initialize(UiLocalization language)
     {
-        if(initialized)return;initialized=true;Language=language;
+        if(initialized)return;initialized=true;Language=language;InventoryPresentation.UseLanguage(language);
         EventManager.RegisterClassHandler(typeof(FrameworkElement),FrameworkElement.LoadedEvent,new RoutedEventHandler(Loaded),true);
         EventManager.RegisterClassHandler(typeof(FrameworkElement),FrameworkElement.UnloadedEvent,new RoutedEventHandler(Unloaded),true);
         language.Changed+=(_,_)=>RefreshAll();
@@ -42,12 +44,21 @@ public static class LocalizedPresentation
     private static void Loaded(object sender,RoutedEventArgs args)
     {
         if(sender is not FrameworkElement root)return;
-        VisitTree(root);
+        Attach(root);
         // Virtualized item templates may be generated after the owner's Loaded traversal.
         if(root is Window or ItemsControl)QueueVisit(root);
     }
     private static void VisitTree(FrameworkElement root){Attach(root);void Visit(DependencyObject parent){for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);i++){var child=System.Windows.Media.VisualTreeHelper.GetChild(parent,i);if(child is FrameworkElement item)Attach(item);Visit(child);}}Visit(root);}
-    private static void QueueVisit(FrameworkElement root)=>root.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle,new Action(()=>{if(root.IsLoaded){root.UpdateLayout();VisitTree(root);}}));
+    private static void QueueVisit(FrameworkElement root)
+    {
+        var entry=entries.GetOrCreateValue(root);
+        if(entry.VisitPending)return;
+        entry.VisitPending=true;
+        root.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded,new Action(()=>{
+            entry.VisitPending=false;
+            if(root.IsLoaded)VisitTree(root);
+        }));
+    }
     private static void Attach(FrameworkElement element)
     {
         if(GetPreserveOriginal(element))return;
@@ -60,6 +71,7 @@ public static class LocalizedPresentation
         if(element is TextBlock)properties.Add(TextBlock.TextProperty);
         if(element is TextBox {IsReadOnly:true})properties.Add(TextBox.TextProperty);
         if(element is ContentControl)properties.Add(ContentControl.ContentProperty);
+        if(element is HeaderedContentControl)properties.Add(HeaderedContentControl.HeaderProperty);
         if(element is Window)properties.Add(Window.TitleProperty);
         foreach(var property in properties){
             var binding=BindingOperations.GetBindingBase(element,property);
@@ -71,14 +83,12 @@ public static class LocalizedPresentation
             if(!entry.Originals.TryGetValue(property,out var source) && element.GetValue(property) is string value)entry.Originals[property]=source=value;
             if(source is not null)Apply(element,entry,property,source);
         }
-        live.Add(new(element));
+        if(!entry.Tracked){entry.Tracked=true;live.Add(new(element));}
     }
     private static void Unloaded(object sender,RoutedEventArgs args)
     {
         if(sender is not FrameworkElement root)return;
         Detach(root);
-        void Visit(DependencyObject parent){for(int i=0;i<System.Windows.Media.VisualTreeHelper.GetChildrenCount(parent);i++){var child=System.Windows.Media.VisualTreeHelper.GetChild(parent,i);if(child is FrameworkElement item)Detach(item);Visit(child);}}
-        Visit(root);
     }
     private static void Detach(FrameworkElement element)
     {
@@ -93,15 +103,19 @@ public static class LocalizedPresentation
     private static void Apply(FrameworkElement element,Entry entry,DependencyProperty property,string source)
     {
         entry.Updating=true;
-        try {element.SetCurrentValue(property,Language.Translate(source));}
+        try {
+            var translated=Language.Translate(source);
+            if(!Equals(element.GetValue(property),translated))element.SetCurrentValue(property,translated);
+        }
         finally {entry.Updating=false;}
     }
     public static void RefreshAll()
     {
         if(Application.Current is {} application)foreach(Window window in application.Windows)if(window.IsLoaded)VisitTree(window);
         for(var i=live.Count-1;i>=0;i--){
-            if(!live[i].TryGetTarget(out var element) || !element.IsLoaded){live.RemoveAt(i);continue;}
-            if(entries.TryGetValue(element,out var entry))foreach(var (property,source) in entry.Originals.ToArray())Apply(element,entry,property,source);
+            if(!live[i].TryGetTarget(out var element) || !entries.TryGetValue(element,out var entry)){live.RemoveAt(i);continue;}
+            if(entry.Subscriptions.Count==0){entry.Tracked=false;live.RemoveAt(i);continue;}
+            foreach(var (property,source) in entry.Originals.ToArray())Apply(element,entry,property,source);
         }
     }
     public static void RefreshGeneratedItems(FrameworkElement owner)=>QueueVisit(owner);

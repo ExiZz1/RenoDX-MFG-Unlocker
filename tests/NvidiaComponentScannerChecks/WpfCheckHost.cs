@@ -7,6 +7,7 @@ using RenoDXMfgUnlocker;
 // Ending an STA between checks while WPF still owns HWND callbacks is unsafe.
 internal static class WpfCheckHost
 {
+    internal static MainWindow CreateWindow() => new(Path.Combine(Path.GetTempPath(), "RenoDX-WpfTests", Guid.NewGuid().ToString("N")));
     private static Dispatcher? dispatcher;
     private static Thread? thread;
     public static void Run(Action action)

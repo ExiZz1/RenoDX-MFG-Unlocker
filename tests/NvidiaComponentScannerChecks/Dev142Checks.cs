@@ -96,7 +96,9 @@ internal static class Dev142Checks
         var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../RenoDXMfgUnlocker/MainWindow.xaml"));
         var doc = XDocument.Load(path);
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
-        Check((string?)doc.Descendants().Single(e=>(string?)e.Attribute(x+"Name")=="MfgFilterBox").Attribute("Style") == "{StaticResource MfgDarkComboBox}", "Filter uses a default WPF template.");
+        var filter = doc.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "MfgFilterButton");
+        Check(filter.Descendants().Any(e => e.Name.LocalName == "ContextMenu" &&
+            (string?)e.Attribute("Style") == "{StaticResource MfgRowContextMenu}"), "Filter uses a default WPF menu.");
         Check(doc.Descendants().Any(e=>(string?)e.Attribute(x+"Name")=="MfgSearchClearButton" ), "Missing clear action.");
     }
 

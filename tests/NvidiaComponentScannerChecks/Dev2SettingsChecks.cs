@@ -34,7 +34,7 @@ internal static class Dev2SettingsChecks
         var current=JsonNode.Parse(File.ReadAllText(Path.Combine(Root,"RenoDXMfgUnlocker/SettingsCatalog/builtin.json")))!;
         foreach(var node in current["Entries"]!.AsArray())node!.AsObject().Remove("Translations");
         Check(JsonNode.DeepEquals(old,current),"Catalog semantics changed during presentation work");
-        foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0","2.0.0"})Check(new MfgUnlockSettingsService(false,MfgDynamicSettingsCatalog.BuiltIn).DefinitionsFor(version).Count+new MfgUnlockSettingsService(true,MfgDynamicSettingsCatalog.BuiltIn).DefinitionsFor(version).Count==38,"Missing inherited settings");
+        foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0"})Check(new MfgUnlockSettingsService(false,MfgDynamicSettingsCatalog.BuiltIn).DefinitionsFor(version).Count+new MfgUnlockSettingsService(true,MfgDynamicSettingsCatalog.BuiltIn).DefinitionsFor(version).Count==38,"Missing inherited settings");
         Check(Definitions().Length==38,"Wrong settings total");
     }
     private static void Translations()

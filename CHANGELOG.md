@@ -1,0 +1,12 @@
+# RenoDX MFG Unlocker v1.6.0
+
+Changes since v1.5.2 Stable:
+
+- **Adaptive Core.** Improved analysis of official MFG Unlock source, declaration discovery and per-feature compatibility evidence. Independent settings can still be recognized when another part of a release changes. Release version parsing now handles compatible tag forms while retaining exact identities for provenance.
+- **Safe settings editing.** Supported parameters still follow verified storage, preview, permission and Restore checks. Recognized settings with incomplete evidence remain read-only. Settings catalogs, profiles and change history are retained.
+- **Game Library.** Pin favorite games with a star in cards or list view. Back and Forward restore page context. Component status now opens a compact, separate report with scan time, known versions and a Runtime Diagnostics shortcut.
+- **Clearer component reporting.** Disk findings, reference differences, unconfirmed absences and restore conflicts are distinct. A missing optional DLL does not imply a broken game.
+- **Support and interface.** Direct GitHub Discussions and Issues actions, a localized issue draft, and a cleaner title bar with the update action beside the application version. All eight interface languages remain available.
+- **Maintenance.** Preserved the managed installer, backup, signed update and recovery safeguards while improving diagnostics and validation of upstream changes.
+
+**Limits.** Declaration recognition does not confer write permission or guarantee compatibility with a future addon. Hosted Streamline retains its existing applicability gates. DLSS 5 Neural Rendering runtime, loader and additional write destinations remain outside this release.

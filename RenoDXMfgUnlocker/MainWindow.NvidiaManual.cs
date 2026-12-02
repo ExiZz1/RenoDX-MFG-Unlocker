@@ -8,6 +8,7 @@ using System.Windows.Controls.Primitives;
 namespace RenoDXMfgUnlocker;
 public partial class MainWindow
 {
+    private InstallationPlan? manualApplicationPlan;
     private NvidiaManualDllView? manualDllView;
     private bool manualDllMode,manualDllBusy,manualDllRendering,manualDllAll,manualDllPreview;
     private string? manualDllExe,manualDllRoot,manualDllTarget;
@@ -20,7 +21,7 @@ public partial class MainWindow
         var panel=new WrapPanel();foreach(var pair in new[]{("Verified Update",false),("Manual DLL Installation",true)}){
             var button=new Button{Content=pair.Item1,Padding=new Thickness(14,9,14,9),Margin=new Thickness(0,0,8,5),Background=SetupWizardView.Brush(manual==pair.Item2?"#392950":"#20212B")};
             button.Click+=(_,_)=>{if(manualDllBusy||AnyFileOperationBusy)return;if(pair.Item2)OpenManualNvidia();else{
-                manualDllMode=false;if(activeSetupWizard is not null){DllInstallationPage.Content=activeSetupWizard;resumeSetupWizard?.Invoke();SetPage(AppPage.DllInstallation);}else SetupWizard_Click(this,new RoutedEventArgs());
+                manualDllMode=false;if(activeSetupWizard is not null)ShowActiveSetupWizard();else SetupWizard_Click(this,new RoutedEventArgs());
             }};panel.Children.Add(button);
         }return panel;
     }
@@ -31,12 +32,12 @@ public partial class MainWindow
         if(manualDllView is null){
             var view=manualDllView=new NvidiaManualDllView();view.ModePanel.Children.Add(NvidiaModePicker(true));
             view.DisclaimerText.Text=NvidiaSdkManualManager.Disclaimer;view.Consent.Content=NvidiaSdkManualManager.Consent;
-            view.GamePicker.ItemsSource=games;view.GamePicker.Template=GamesCombo.Template;view.SdkPicker.Template=GamesCombo.Template;
+            view.GamePicker.ItemsSource=games;view.GamePicker.Style=GamesCombo.Style;view.SdkPicker.Style=GamesCombo.Style;
             LocalizedPresentation.SetPreserveOriginal(view.GamePicker,true);
             view.GamePicker.SelectionChanged+=(_,_)=>{if(!manualDllRendering&&view.GamePicker.SelectedItem is Game game&&!ReferenceEquals(game,GamesCombo.SelectedItem)){GamesCombo.SelectedItem=game;SyncManualNvidiaContext();RenderManualNvidia();}};
             view.SdkPicker.SelectionChanged+=(_,_)=>{if(manualDllRendering)return;manualDllPackage=null;manualDllSelection.Clear();InvalidateManualNvidia();RenderManualNvidia();};
             view.BrowseExeButton.Click+=(_,_)=>{
-                var dialog=new OpenFileDialog{Title=LocalizedPresentation.Language.Lookup("Choose the actual game executable"),Filter="EXE (*.exe)|*.exe"};if(ShowNativeDialog(dialog,this)!=true)return;
+                var dialog=new OpenFileDialog{Title=LocalizedPresentation.Language.Lookup("Choose the actual game executable"),Filter="Windows executable (*.exe)|*.exe"};if(ShowNativeDialog(dialog,this)!=true)return;
                 if(selectedGameRoot is null||!IsPathWithinRoot(selectedGameRoot,dialog.FileName)){
                     if(!ShowThemeConfirmation("Confirm manual game root","Use this EXE directory as the allowed game root?\n"+dialog.FileName))return;
                     var game=new Game("Manual · "+Path.GetFileNameWithoutExtension(dialog.FileName),Path.GetDirectoryName(dialog.FileName)!,"manual");games.Add(game);GamesCombo.SelectedItem=game;
@@ -56,13 +57,16 @@ public partial class MainWindow
                 view.StatusText.Text=assets.Length==0?"No official digest-verified SDK releases are available.":"Select an official SDK; no runtime files are selected automatically.";
             });
             view.PrepareButton.Click+=async(_,_)=>await PrepareManualNvidia(null);
-            view.ImportButton.Click+=async(_,_)=>{var dialog=new OpenFileDialog{Title=LocalizedPresentation.Language.Lookup("Select the matching official SDK ZIP"),Filter="ZIP (*.zip)|*.zip",CheckFileExists=true};if(ShowNativeDialog(dialog,this)==true)await PrepareManualNvidia(dialog.FileName);};
+            view.ImportButton.Click+=async(_,_)=>{var dialog=new OpenFileDialog{Title=LocalizedPresentation.Language.Lookup("Select the matching official SDK ZIP"),Filter="SDK ZIP (*.zip)|*.zip",CheckFileExists=true};if(ShowNativeDialog(dialog,this)==true)await PrepareManualNvidia(dialog.FileName);};
             view.CommonButton.Click+=(_,_)=>{manualDllAll=false;manualDllPreview=false;RenderManualNvidia();};view.AllButton.Click+=(_,_)=>{manualDllAll=true;manualDllPreview=false;RenderManualNvidia();};view.SelectionButton.Click+=(_,_)=>{manualDllPreview=false;RenderManualNvidia();};
             view.PreviewButton.Click+=async(_,_)=>await RunManualNvidia(async token=>{
                 SyncManualNvidiaContext();if(manualDllPackage is null||manualDllTarget is null||selectedExe is null||selectedGameRoot is null)throw new InvalidDataException("Prepare a verified SDK and explicitly confirm the current EXE destination first.");
                 var root=selectedGameRoot;var exe=selectedExe;var target=manualDllTarget;
+                var ticket=Prelaunch.Context(GameContext.Create(root,exe) with {SelectedApi=ReShadeApi});
                 var plan=await ManualManager().PreviewAsync(manualDllPackage,root,exe,target,manualDllSelection,view.Consent.IsChecked==true,token);
                 if(selectedExe!=exe||selectedGameRoot!=root||manualDllTarget!=target)throw new InvalidDataException("Game selection changed; refresh the manual DLL Preview.");
+                var projection=new StreamlineComponentPlan("",plan.Entries,0,0,0,plan.Entries.Count(r=>r.IsSelected&&r.Action=="Blocked"),plan.CanApply,plan.ContextFingerprint);
+                manualApplicationPlan=await ObserveLegacyRuntimePlanAsync(root,exe,ReShadeApi,null,projection,false,ticket,token);
                 manualDllPlan=plan;manualDllPreview=true;RenderManualNvidia();
             });
             view.Consent.Checked+=(_,_)=>UpdateManualConsent();view.Consent.Unchecked+=(_,_)=>UpdateManualConsent();
@@ -76,7 +80,7 @@ public partial class MainWindow
                     InvalidateManualNvidia();view.StatusText.Text=$"Files installed and hashes verified. Transaction {result.Transaction.TransactionId}: {result.Transaction.Status}.";RenderManualNvidia();
                 });
             };
-            view.RestoreButton.Click+=async(_,_)=>{if(selectedGameRoot is null)return;await RunManualNvidia(async _=>{await ShowRestoreManagerAsync(selectedGameRoot,CreateBackupService(selectedGameRoot),this);InvalidateManualNvidia();RenderManualNvidia();});};
+            view.RestoreButton.Click+=(_,_)=>OpenRecoveryPage();
             view.CancelButton.Click+=(_,_)=>{if(manualDllBusy)manualDllCancel?.Cancel();else{manualDllMode=false;SetPage(AppPage.Home);}};
             EventHandler language=(_,_)=>{if(Dispatcher.CheckAccess())RenderManualNvidia();else Dispatcher.BeginInvoke(new Action(RenderManualNvidia));};LocalizedPresentation.Language.Changed+=language;Closed+=(_,_)=>LocalizedPresentation.Language.Changed-=language;
         }
@@ -93,7 +97,7 @@ public partial class MainWindow
         &&StreamlineStagingEvidenceService.Canonical(manualDllTarget).Equals(StreamlineStagingEvidenceService.Canonical(plan.Destination),StringComparison.OrdinalIgnoreCase);
     private void InvalidateManualNvidia()
     {
-        manualDllPlan=null;manualDllPreview=false;
+        manualApplicationPlan=null;manualDllPlan=null;manualDllPreview=false;
         if(manualDllView is {} view){manualDllRendering=true;view.Consent.IsChecked=false;manualDllRendering=false;view.ApplyButton.IsEnabled=false;}
     }
     private void UpdateManualConsent(){if(manualDllRendering||manualDllView is null)return;if(manualDllPlan is {} plan)manualDllPlan=NvidiaSdkManualManager.Acknowledge(plan,manualDllView.Consent.IsChecked==true);RenderManualButtons();}
@@ -131,6 +135,7 @@ public partial class MainWindow
         else if(manualDllPackage is {} prepared){foreach(var component in prepared.Components.Where(c=>manualDllAll||c.Common))v.FileRows.Children.Add(ManualRow(component,null));}
         v.SummaryText.Text=manualDllPlan is {} summary?l.Format("Add: {0} · Replace: {1} · No change: {2} · Blocked: {3}",summary.Entries.Count(r=>r.Action=="New file"),summary.Entries.Count(r=>r.Action=="Replace existing"),summary.Entries.Count(r=>r.Action=="No change"),summary.Entries.Count(r=>r.Action=="Blocked")):l.Format("Selected files: {0}. Preview not prepared.",manualDllSelection.Count);
         v.WarningsText.Text=manualDllPlan is {} warnings?string.Join("\n\n",warnings.Warnings.Select(l.Translate)):l.Lookup(NvidiaSdkManualManager.Disclaimer);
+        if(manualApplicationPlan is not null)v.SummaryText.Text+="\n"+PrelaunchPresentation.Runtime(manualApplicationPlan,l);
         foreach(var text in new[]{v.ExeText,v.TargetText,v.PackageText,v.SummaryText,v.WarningsText})LocalizedPresentation.SetPreserveOriginal(text,true);
         RenderManualButtons();LocalizedPresentation.RefreshGeneratedItems(v);
     }

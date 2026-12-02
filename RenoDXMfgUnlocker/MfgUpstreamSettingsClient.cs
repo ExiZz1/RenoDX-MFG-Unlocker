@@ -20,7 +20,7 @@ internal sealed class MfgUpstreamSettingsClient : IDisposable
     internal async Task<string> LatestStableAsync(CancellationToken token=default)
     {
         using var doc=JsonDocument.Parse(await ReadAsync(Api+"releases/latest",512*1024,token));var r=doc.RootElement;var tag=r.GetProperty("tag_name").GetString()??"";
-        if(!Regex.IsMatch(tag,@"\A[0-9]+\.[0-9]+\.[0-9]+\z")||!MfgSettingsCapabilityCatalog.TryStableVersion(tag,out _)
+        if(!MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(tag,out _)
             ||r.GetProperty("draft").GetBoolean()||r.GetProperty("prerelease").GetBoolean()||r.GetProperty("html_url").GetString()!="https://github.com/"+Repository+"/releases/tag/"+tag)throw Invalid();
         return tag;
     }
@@ -36,24 +36,26 @@ internal sealed class MfgUpstreamSettingsClient : IDisposable
         var commit=c.GetProperty("sha").GetString()??"";var tree=c.GetProperty("commit").GetProperty("tree").GetProperty("sha").GetString()??"";
         if(!Sha(commit)||!Sha(tree))throw Invalid();
         using var treeDoc=JsonDocument.Parse(await ReadAsync(Api+"git/trees/"+tree+"?recursive=1",2*1024*1024,token));
-        if(treeDoc.RootElement.GetProperty("truncated").GetBoolean())throw Invalid();
+        if(treeDoc.RootElement.GetProperty("sha").GetString()!=tree||treeDoc.RootElement.GetProperty("truncated").GetBoolean())throw Invalid();
         var expected=new Dictionary<string,string>(StringComparer.Ordinal);var all=treeDoc.RootElement.GetProperty("tree");
         if(all.GetArrayLength()>10000)throw Invalid();
         foreach(var item in all.EnumerateArray()){
             var path=item.GetProperty("path").GetString()??"";if(!MfgUpstreamSettingsAnalyzer.SafeSourcePath(path))continue;
             if(item.GetProperty("type").GetString()!="blob"||item.GetProperty("mode").GetString()!="100644"||item.GetProperty("size").GetInt64()>512*1024)throw Invalid();
-            var hash=item.GetProperty("sha").GetString()??"";if(!Sha(hash)||!expected.TryAdd(path,hash)||expected.Count>256)throw Invalid();
+            var hash=item.GetProperty("sha").GetString()??"";if(!Sha(hash)||!expected.TryAdd(path,hash)||expected.Count>MfgUpstreamSettingsAnalyzer.MaximumSourceFiles)throw Invalid();
         }
         var zip=await ReadAsync("https://codeload.github.com/"+Repository+"/zip/"+commit,16*1024*1024,token);
         var result=ReadArchive(zip,commit,expected);
         // A moving tag is not silently accepted between metadata and download.
         using var recheck=JsonDocument.Parse(await ReadAsync(Api+"commits/"+tag,1024*1024,token));
-        if(recheck.RootElement.GetProperty("sha").GetString()!=commit)throw Invalid();
+        if(recheck.RootElement.GetProperty("sha").GetString()!=commit||recheck.RootElement.GetProperty("commit").GetProperty("tree").GetProperty("sha").GetString()!=tree)throw Invalid();
         var snapshot=new UpstreamSourceSnapshot(tag,commit,result);MfgUpstreamSettingsAnalyzer.ValidateSnapshot(snapshot);return snapshot;
     }
-    internal static Dictionary<string,string> ReadArchive(byte[] bytes,string commit,IReadOnlyDictionary<string,string> expected)
+    internal static Dictionary<string,string> ReadArchive(byte[] bytes,string commit,IReadOnlyDictionary<string,string> expected,bool provenanceScope=false)
     {
-        if(bytes.Length>16*1024*1024||!Sha(commit)||expected.Count is <1 or >256)throw Invalid();
+        if(bytes.Length>16*1024*1024||!Sha(commit)||expected.Count is <1 or >MfgUpstreamSettingsAnalyzer.MaximumSourceFiles)throw Invalid();
+        bool Allowed(string path)=>provenanceScope?EvidencePolicy.SourcePath(path):MfgUpstreamSettingsAnalyzer.SafeSourcePath(path);
+        if(expected.Any(p=>!Allowed(p.Key)||!Sha(p.Value)))throw Invalid();
         using var memory=new MemoryStream(bytes,false);using var archive=new ZipArchive(memory,ZipArchiveMode.Read);
         if(archive.Entries.Count>10000)throw Invalid();
         var prefix="MFGAdaUnlock-RenoDx-"+commit+"/";var names=new HashSet<string>(StringComparer.OrdinalIgnoreCase);var result=new Dictionary<string,string>(StringComparer.Ordinal);long total=0;
@@ -61,7 +63,7 @@ internal sealed class MfgUpstreamSettingsClient : IDisposable
             var name=entry.FullName;
             if(!name.StartsWith(prefix,StringComparison.Ordinal)||name.Length>512||name.Contains('\\')||name.Split('/').Any(p=>p is "." or "..")||!names.Add(name)
                 ||((entry.ExternalAttributes>>16)&0xF000)==0xA000)throw Invalid();
-            var path=name[prefix.Length..];if(!MfgUpstreamSettingsAnalyzer.SafeSourcePath(path))continue;
+            var path=name[prefix.Length..];if(!Allowed(path))continue;
             if(!expected.TryGetValue(path,out var hash)||entry.Length>512*1024||(total+=entry.Length)>6*1024*1024)throw Invalid();
             using var input=entry.Open();using var output=new MemoryStream();var buffer=new byte[16384];int read;
             while((read=input.Read(buffer))>0){if(output.Length+read>512*1024)throw Invalid();output.Write(buffer,0,read);}
@@ -90,6 +92,21 @@ internal sealed class MfgUpstreamSettingsClient : IDisposable
 /// <summary>Locally approved source data, DPAPI-authenticated for this Windows user. Never an owner-signed catalog.</summary>
 internal sealed class MfgUpstreamSettingsStore(string root)
 {
+    private AdaptiveEvidenceStore Versions => new(Path.Combine(root,"MultiVersion-v1"));
+    // Preserve the old authenticated approval verbatim; it is never an official binary binding.
+    internal UpstreamSourceSnapshot? LoadForVersion(string version)
+    {
+        UpstreamSourceSnapshot? legacy=null;
+        try { legacy=Load(); } catch(Exception e) when(e is IOException or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException) { }
+        if(legacy is not null)Versions.PreserveLegacyApproval(legacy);
+        return Versions.LegacyApproval(version);
+    }
+    internal void SaveVersionApproval(UpstreamSourceSnapshot snapshot)
+    {
+        var legacy=Load();if(legacy is not null)Versions.PreserveLegacyApproval(legacy);
+        Versions.PreserveLegacyApproval(snapshot);
+        if(legacy is null || Version.Parse(snapshot.Tag)>=Version.Parse(legacy.Tag))Save(snapshot);
+    }
     internal static string UserRoot=>Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"RenoDX MFG Unlocker","UpstreamSettings");
     private static readonly byte[] Entropy=Encoding.UTF8.GetBytes("RenoDX upstream settings approval v1");
     private void Safe(string p)=>StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(Path.GetFullPath(root))!,p);

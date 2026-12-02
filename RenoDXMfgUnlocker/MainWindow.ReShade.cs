@@ -7,13 +7,13 @@ using System.Windows.Controls;
 namespace RenoDXMfgUnlocker;
 public partial class MainWindow
 {
-    private readonly ReShadePackageService reshadePackages=new();
+    private readonly ReShadePackageService reshadePackages;
     private readonly ReShadeDetectionService reshadeDetection=new();
     private PreparedReShadeInstaller? reshadePrepared;
     private ReShadeDetectionReport? reshadeReport;
     private ReShadeManualRiskApproval? reshadeRiskApproval;
     private readonly ReShadeSetupSession reshadeSession = new();
-    private ReShadeSessionLog reshadeLifecycle = new();
+    private ReShadeSessionLog reshadeLifecycle;
     private bool reshadeCompleting;
     private bool reshadeRan;
     private int? reshadeExitCode;
@@ -29,9 +29,9 @@ public partial class MainWindow
     private ReShadeGraphicsApi ReShadeApi=>ReShadeView.ApiPicker.SelectedIndex switch{0=>ReShadeGraphicsApi.Direct3D11,1=>ReShadeGraphicsApi.Direct3D12,2=>ReShadeGraphicsApi.Vulkan,_=>ReShadeGraphicsApi.Unknown};
     private void InitializeReShade()
     {
-        ReShadeView.ApiPicker.Template=GamesCombo.Template;ReShadeView.ApiPicker.ItemsSource=new[]{"Direct3D 11","Direct3D 12","Vulkan"};ReShadeView.ApiPicker.SelectedIndex=-1;
+        ReShadeView.ApiPicker.Style=GamesCombo.Style;ReShadeView.ApiPicker.ItemsSource=new[]{"Direct3D 11","Direct3D 12","Vulkan"};ReShadeView.ApiPicker.SelectedIndex=-1;
         ReShadeView.PackageText.Text="ReShade — Full Add-on Support · "+ReShadeInstallerVerifier.Reviewed.Version;
-        ReShadeView.ApiPicker.SelectionChanged+=(_,_)=>{ResetReShadeScan();RenderReShade();};
+        ReShadeView.ApiPicker.SelectionChanged+=(_,_)=>{RememberLibraryApi();InvalidatePrelaunchPlans();ResetReShadeScan();RenderReShade();};
         ReShadeView.HomeButton.Click+=Home_Click;
         ReShadeView.ScanButton.Click+=async(_,_)=>await RefreshReShadeAsync();
         ReShadeView.PrepareButton.Click+=async(_,_)=>await PrepareReShadeAsync(null);
@@ -65,7 +65,16 @@ public partial class MainWindow
     {
         if(!reshadeInitialized)return;
         var id=(GamesCombo.SelectedItem as Game)?.AppId;
-        if(reshadeContextExe!=selectedExe||reshadeContextRoot!=selectedGameRoot||reshadeContextAppId!=id){reshadeContextExe=selectedExe;reshadeContextRoot=selectedGameRoot;reshadeContextAppId=id;ResetReShadeScan();ReShadeView.ApiPicker.SelectedIndex=-1;}
+        if (!SamePath(reshadeContextExe, selectedExe) || !SamePath(reshadeContextRoot, selectedGameRoot) || reshadeContextAppId != id)
+        {
+            reshadeContextExe = selectedExe;
+            reshadeContextRoot = selectedGameRoot;
+            reshadeContextAppId = id;
+            ResetReShadeScan();
+            var saved = selectedGameRoot is { } root ? gameLibrary.Find(root) : null;
+            ReShadeView.ApiPicker.SelectedIndex = saved is not null && HasCurrentExecutable() && SamePath(saved.Executable, selectedExe)
+                ? (int)saved.Api - 1 : -1;
+        }
         RenderReShade();
     }
     private void ResetReShadeScan()
@@ -90,7 +99,17 @@ public partial class MainWindow
         ReShadeView.VersionText.Text="";
         var pathSafe=selectedExe is null||ReShadeSetupPathPolicy.CanInspect(selectedExe);
         ReShadeView.CompactSummaryText.Text=ReShadeUpdatePolicy.CompactSummary(reshadeReport,LocalizedPresentation.Language,pathSafe);
-        ReShadeView.UpdateActionText.Text=pathSafe?ReShadeUpdatePolicy.Assess(reshadeReport).NextAction:"Target path needs manual review; see setup restrictions.";
+        var assessment = ReShadeUpdatePolicy.Assess(reshadeReport);
+        ReShadeView.UpdateActionText.Text = pathSafe ? assessment.NextAction : "Target path needs manual review; see setup restrictions.";
+        if (pathSafe && assessment.Relation == ReShadeVersionRelation.Current && reshadeReport is not null &&
+            !ReShadeManualLaunchPolicy.HasCriticalBlock(reshadeReport) &&
+            ReShadeManualLaunchPolicy.RequiresConsent(reshadeReport) &&
+            reshadeReport.Files.Any(file => file.Kind == ReShadeProxyKind.FullAddonVerified))
+        {
+            var language = LocalizedPresentation.Language;
+            ReShadeView.UpdateActionText.Text = language.Lookup("ReShade Full Add-on binary verified on disk.") + " " +
+                language.Lookup("A proxy needs review before using ReShade Setup.");
+        }
         ReShadeView.FileRows.Children.Clear();foreach(var file in reshadeReport?.Files??[]){var row=new StackPanel();
             void Evidence(string value,int size){var text=ToolText(value,size);LocalizedPresentation.SetPreserveOriginal(text,true);row.Children.Add(text);}
             Evidence(Path.GetFileName(file.Path)+" · "+TechnicalVersionDisplay.Format(file.Version)+" · "+LocalizedPresentation.Language.Lookup(ReShadePresentation.KindText(file.Kind)),13);
@@ -138,7 +157,7 @@ public partial class MainWindow
     {
         if(!reshadeBusy && (!reshadeSession.BlocksChanges || finishing))ResetReShadeRiskConsent();
         if(reshadeBusy||!finishing&&reshadeSession.BlocksChanges||selectedExe is null||selectedGameRoot is null||ReShadeApi==ReShadeGraphicsApi.Unknown)return;var exe=selectedExe;var root=selectedGameRoot;var api=ReShadeApi;var revision=reshadeContextRevision;reshadeBusy=true;reshadeScanPhase=ReShadeScanPhase.InProgress;reshadeReport=null;ReShadeView.Consent.IsChecked=false;RenderReShade();
-        try{var report=await Task.Run(()=>reshadeDetection.Scan(root,exe,api));if(selectedExe!=exe||selectedGameRoot!=root||revision!=reshadeContextRevision)return;reshadeReport=report;reshadeScanPhase=ReShadeScanPhase.Completed;ReShadeView.StatusText.Text=reshadeRan && reshadeExitCode is not null and not 0?"The installer reported an error or cancellation. File evidence is shown separately; use official repair guidance."+"\n"+InstallerExitText():!reshadeRan?"Read-only ReShade scan completed. Files on disk do not prove runtime loading.":report.State==ReShadeDetectionState.FullAddonVerified?"Full Add-on Support binary verified after setup. Runtime loading is not confirmed; no managed Restore record was created.":"Official setup ended; its result is Not verified. Review file details or use official repair guidance.";}
+        try{var report=await Task.Run(()=>reshadeDetection.Scan(root,exe,api));if(selectedExe!=exe||selectedGameRoot!=root||revision!=reshadeContextRevision)return;reshadeReport=report;reshadeScanPhase=ReShadeScanPhase.Completed;ReShadeView.StatusText.Text=reshadeRan && reshadeExitCode is not null and not 0?"The installer reported an error or cancellation. File evidence is shown separately; use official repair guidance."+"\n"+InstallerExitText():!reshadeRan?"Read-only ReShade scan completed. Files on disk do not prove runtime loading.":report.Files.Any(f => f.Kind == ReShadeProxyKind.FullAddonVerified)?"Full Add-on Support binary verified after setup. Runtime loading is not confirmed; no managed Restore record was created.":"Official setup ended; its result is Not verified. Review file details or use official repair guidance.";}
         catch(Exception ex){if(revision==reshadeContextRevision){reshadeLastError=ex.Message;reshadeReport=null;reshadeScanPhase=ReShadeScanPhase.Failed;ReShadeView.StatusText.Text="ReShade inspection failed. See detection/package details.";}}
         finally{reshadeBusy=false;RenderReShade();}
     }
@@ -182,7 +201,7 @@ public partial class MainWindow
         var approved = ReShadeView.Consent.IsChecked == true;
         var vulkanApproved = ReShadeView.VulkanConsent.IsChecked == true;
         var riskApproval = reshadeRiskApproval;
-        reshadeLifecycle = new ReShadeSessionLog();
+        reshadeLifecycle = new ReShadeSessionLog(System.IO.Path.Combine(localDataRoot, "Diagnostics"));
         var lifecycle = reshadeLifecycle;
         void Record(string value) => _ = Task.Run(() => lifecycle.Write(value));
         Record("launch-request approved");
@@ -198,7 +217,7 @@ public partial class MainWindow
                 try
                 {
                     var result = await Task.Run(() => runner.LaunchAsync(root, exe, api, prepared, approved, vulkanApproved,
-                        () => notice = Dispatcher.InvokeAsync(() => { reshadeRan = true; started(); }),riskApproval: riskApproval));
+                        () => notice = Dispatcher.InvokeAsync(() => { reshadeRan = true; started(); MarkLibraryGameChanged(root, DateTimeOffset.UtcNow); }),riskApproval: riskApproval));
                     return result.Code;
                 }
                 finally { if (notice is not null) await notice; }

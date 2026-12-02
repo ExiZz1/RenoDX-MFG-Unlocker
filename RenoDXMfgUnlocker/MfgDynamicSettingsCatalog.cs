@@ -32,6 +32,7 @@ public sealed class MfgDynamicSettingsCatalog
     private readonly MfgCatalogEntry[] entries;
     private readonly HashSet<string> upstreamKeys = new(StringComparer.OrdinalIgnoreCase);
     private bool ownerAuthenticated;
+    private readonly Dictionary<string,IReadOnlyList<MfgUnlockSettingChoice>> originalChoices = new(StringComparer.OrdinalIgnoreCase);
     public long Revision { get; }
     public string Identity { get; }
     private MfgDynamicSettingsCatalog(MfgCatalogEntry[] entries, long revision, string identity)
@@ -62,6 +63,9 @@ public sealed class MfgDynamicSettingsCatalog
         var merged=Create(new(1,Purpose,"upstream-source-not-owner-signed",Revision,[..entries,..extra]),Identity+"+upstream:"+sourceHash);
         merged.ownerAuthenticated=ownerAuthenticated;
         foreach(var e in extra)merged.upstreamKeys.Add(e.File+"|"+e.Key);
+        foreach(var f in analysis.Editable.Where(f=>f.EnumChoices.Count>0))
+            if(merged.upstreamKeys.Contains(f.File+"|"+f.Key))
+                merged.originalChoices.Add(f.File+"|"+f.Key,f.EnumChoices);
         return merged;
     }
     internal bool IsUpstream(MfgUnlockSettingDefinition d)=>d.CatalogEntry is {} e&&upstreamKeys.Contains(e.File+"|"+e.Key);
@@ -150,7 +154,7 @@ public sealed class MfgDynamicSettingsCatalog
     }
     internal IReadOnlyList<MfgUnlockSettingDefinition> Definitions(string file, string version) => entries.Where(e => e.File == file && Supports(e, version)).Select(e => new MfgUnlockSettingDefinition(
         e.Key, upstreamKeys.Contains(e.File+"|"+e.Key)?e.Translations?.GetValueOrDefault("en-US")?.Label??e.Key:e.Key, "Catalog-defined setting. See Details for the upstream description, constraints and evidence.", e.Default, true,
-        e.Type == "Boolean" ? [new("0", "Off"), new("1", "On")] : e.Type == "Enum" ? e.Values!.Select(v => new MfgUnlockSettingChoice(v, v)).ToArray() : [], e.Section, e){IsUpstreamSource=upstreamKeys.Contains(e.File+"|"+e.Key),MetadataTrust=upstreamKeys.Contains(e.File+"|"+e.Key)?"Upstream source — locally approved, not owner-signed":ownerAuthenticated?"Owner-signed catalog metadata":"Built-in reviewed metadata"}).ToArray();
+        e.Type == "Boolean" ? [new("0", "Off"), new("1", "On")] : e.Type == "Enum" ? originalChoices.GetValueOrDefault(e.File+"|"+e.Key)??e.Values!.Select(v => new MfgUnlockSettingChoice(v, v)).ToArray() : [], e.Section, e){IsUpstreamSource=upstreamKeys.Contains(e.File+"|"+e.Key),MetadataTrust=upstreamKeys.Contains(e.File+"|"+e.Key)?"Upstream source — locally approved, not owner-signed":ownerAuthenticated?"Owner-signed catalog metadata":"Built-in reviewed metadata"}).ToArray();
     internal static bool Supports(MfgCatalogEntry e, string version) => MfgSettingsCapabilityCatalog.TryStableVersion(version, out var v)
         && MfgSettingsCapabilityCatalog.TryStableVersion(e.MinimumAddon, out var minimum) && v >= minimum
         && (e.MaximumAddonExclusive is null || MfgSettingsCapabilityCatalog.TryStableVersion(e.MaximumAddonExclusive, out var maximum) && v < maximum)

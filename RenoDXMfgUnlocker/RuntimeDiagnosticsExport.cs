@@ -14,6 +14,7 @@ internal static class RuntimeDiagnosticsExport
     internal static string LocationLabel(RuntimeDiskLocation location) => location switch
     {
         RuntimeDiskLocation.BesideExecutable => "Beside the game EXE",
+        RuntimeDiskLocation.AddonHostedStreamline => RuntimeDiagnosticsService.HostedStreamlineFolder,
         RuntimeDiskLocation.GameSubfolder => "Within the game folder",
         RuntimeDiskLocation.ConfirmedBackup => "Verified backup copy",
         _ => "Other or unknown location"

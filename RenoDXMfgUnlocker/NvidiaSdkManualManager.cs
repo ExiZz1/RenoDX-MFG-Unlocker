@@ -10,7 +10,10 @@ namespace RenoDXMfgUnlocker;
 
 public sealed record NvidiaSdkComponent(string FileName,string SourcePath,string Version,long Size,string Sha256,string Architecture,string Signature,string Category,bool Common,bool Eligible,string Reason,string Product,string Description);
 public sealed record NvidiaManualPackage(StreamlineSdkAsset Asset,string ArchivePath,string Directory,IReadOnlyList<NvidiaSdkComponent> Components,int Notices);
-public sealed record NvidiaManualPlan(string Root,string Executable,string Destination,string ContextFingerprint,IReadOnlyList<string> Selection,IReadOnlyList<StreamlineComponentPlanEntry> Entries,IReadOnlyList<string> Warnings,bool Acknowledged,bool CanApply);
+public sealed record NvidiaManualPlan(string Root,string Executable,string Destination,string ContextFingerprint,IReadOnlyList<string> Selection,IReadOnlyList<StreamlineComponentPlanEntry> Entries,IReadOnlyList<string> Warnings,bool Acknowledged,bool CanApply)
+{
+    internal GameFileInventory? Inventory {get;init;}
+}
 
 /// <summary>Official SDK inventory and user-directed file plans. All writes use BackupRestoreService.</summary>
 public sealed class NvidiaSdkManualManager
@@ -154,6 +157,7 @@ public sealed class NvidiaSdkManualManager
     {
         ValidateDestination(root,exe,target);await ValidatePackageAsync(package,token).ConfigureAwait(false);
         if(selection.Any(n=>!package.Components.Any(c=>c.FileName.Equals(n,StringComparison.OrdinalIgnoreCase))))throw new InvalidDataException("The selection contains an unknown SDK component.");
+        var inventory = await Task.Run(()=>new NvidiaComponentScanner(reportSkippedLinks:true).Scan(exe,root,token).Inventory,token).ConfigureAwait(false);
         var rows=new List<StreamlineComponentPlanEntry>();var warnings=new HashSet<string>(StringComparer.Ordinal){Disclaimer};
         foreach(var source in package.Components.Where(c=>selection.Contains(c.FileName))){
             token.ThrowIfCancellationRequested();var path=Path.Combine(target,source.FileName);StreamlineStagingEvidenceService.EnsureNoReparsePoints(root,path);
@@ -165,6 +169,11 @@ public sealed class NvidiaSdkManualManager
                 if(hash.Equals(source.Sha256,StringComparison.OrdinalIgnoreCase)){action="No change";reason="Identical SHA-256; no write or backup is needed.";}
                 else {var existing=Inspect(path,false);action=existing.Eligible&&existing.Category==source.Category?"Replace existing":"Blocked";reason=action=="Blocked"?"Existing component identity or NVIDIA publisher is unverified; replacement is blocked.":"Explicit replacement of the same authenticated NVIDIA component; original bytes will be backed up.";}
             }
+            if(!File.Exists(path) && inventory?.Named(source.FileName).Where(f=>(f.Role&ObservedFileRole.BackupCandidate)==0).ToArray() is {Length:>0} elsewhere) {
+                oldVersion="Not found in target";
+                warnings.Add("Found outside the target: "+source.FileName+" · "+string.Join("; ",elsewhere.Select(f=>f.RelativePath)));
+                reason="This file exists elsewhere in the game. Only the selected target is included in this plan.";
+            }
             rows.Add(new(source.FileName,source.SourcePath,path,source.Version,source.Sha256,oldVersion,hash,action,action!="No change",false,reason));
             foreach(var dependency in Classify(source.FileName).Dependencies)if(!selection.Contains(dependency)&&!File.Exists(Path.Combine(target,dependency)))warnings.Add("Incomplete dependency selection: "+dependency);
             if(source.FileName.Equals("sl.directsr.dll",StringComparison.OrdinalIgnoreCase))warnings.Add("DirectSR requires game/API integration and system dependencies; DLL copying does not provide them.");
@@ -174,7 +183,7 @@ public sealed class NvidiaSdkManualManager
         var selectedNames=selection.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray();
         var fingerprint=Hash(exe)+"|"+StreamlineStagingEvidenceService.Canonical(root)+"|"+Path.GetFullPath(target)+"|"+package.Asset.Sha256+"|"+string.Join("|",selectedNames);
         if(rows.Count>0)warnings.Add("Dependency filenames are presence observations. Existing versions and actual runtime compatibility are not verified.");
-        return Acknowledge(new(Path.GetFullPath(root),Path.GetFullPath(exe),Path.GetFullPath(target),fingerprint,selectedNames,rows,warnings.ToArray(),false,false),acknowledged);
+        return Acknowledge(new(Path.GetFullPath(root),Path.GetFullPath(exe),Path.GetFullPath(target),fingerprint,selectedNames,rows,warnings.ToArray(),false,false) {Inventory=inventory},acknowledged);
     }
     public static NvidiaManualPlan Acknowledge(NvidiaManualPlan plan,bool acknowledged)=>plan with {Acknowledged=acknowledged,CanApply=acknowledged&&plan.Entries.Any(r=>r.IsSelected)&&plan.Entries.All(r=>r.Action!="Blocked")};
     public async Task<StreamlineComponentInstallResult> ApplyAsync(NvidiaManualPackage package,NvidiaManualPlan displayed,IProgress<int>? progress=null,CancellationToken token=default)

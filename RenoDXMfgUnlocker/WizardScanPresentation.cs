@@ -7,7 +7,7 @@ internal static class WizardScanPresentation
 {
     internal const string Selected="Selected EXE target directory";
     internal const string Other="Other discovered directories — diagnostic only";
-    internal const string Copies="Backup/copy directories — diagnostic only";
+    internal const string Copies="Backup folder marker; provenance unverified";
     internal const string Missing="Not found in scan";
     internal static string Group(NvidiaComponentEntry entry,string? executable)
     {
