@@ -89,7 +89,7 @@ internal static class AdaptivePhase4AChecks
         Check(AdaptiveReviewEvidence.Evaluate(store,old,Request,cert).Receipt.State==ReviewApplicability.PendingOwnerApproval,"Cached mock approval bypassed default verifier.");
         Metrics.Add(new{Corpus="Cache",OfflineVersions=2,RevalidatedReceiptHits=1,SkippedSourceAnalysis=0,CorruptReceiptRecoveries=1,FirstMs=miss,RevalidatedMs=hit});
     }finally{if(Directory.Exists(path))Directory.Delete(path,true);}}
-    private static void Hosted(){var root=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static void Hosted(){var root=HistoricalFixtures.Root;
         foreach(var tag in new[]{"1.10.0","1.10.1"}){
             using var document=JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"phase3/training",tag+".case.json")));var files=document.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!);
             var allocated=GC.GetAllocatedBytesForCurrentThread();var watch=Stopwatch.StartNew();var assessments=HostedCapabilityObservations.Read(files);Metrics.Add(new{Corpus="RealHosted",Tag=tag,ElapsedMs=watch.ElapsedMilliseconds,AllocatedBytes=GC.GetAllocatedBytesForCurrentThread()-allocated,Islands=assessments.Select(a=>new{a.Mechanism,Complete=a.Observation.Closure.Complete,State=a.Applicability.State.ToString(),Open=a.Observation.Closure.OpenCriticalLinks})});

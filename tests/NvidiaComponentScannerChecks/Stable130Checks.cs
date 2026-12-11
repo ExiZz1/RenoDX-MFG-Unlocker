@@ -86,7 +86,8 @@ internal static class Stable130Checks
     {
         var code=File.ReadAllText(Path.Combine(Root,"RenoDXMfgUnlocker/MainWindow.MfgCategories.cs"));
         Check(code.Contains("MfgSettingsItemsControl.ItemsSource=displayedMfgRows")&&code.Contains("mfgSettingRows.Concat(xeMfgSettingRows)")&&code.Contains("displayedMfgRows.Add(row)")&&!code.Contains("new MfgUnlockSettingRow"),"Merged view clones or loses row identity");
-        Check(code.Contains("PendingMfgEdits()=>mfgSettingsDocuments")&&code.Contains("XeMfgSettingsItemsControl.Visibility=Visibility.Collapsed"),"Shared writer authority/display split changed");
+        Check(System.Text.RegularExpressions.Regex.IsMatch(code,@"PendingMfgEdits\(\)\s*=>\s*mfgSettingsDocuments\.Where")&&
+            code.Contains("XeMfgSettingsItemsControl.Visibility=Visibility.Collapsed"),"Shared writer authority/display split changed");
         var doc=XDocument.Load(Path.Combine(Root,"RenoDXMfgUnlocker/MainWindow.xaml"));XNamespace x="http://schemas.microsoft.com/winfx/2006/xaml";
         foreach(var name in new[]{"MfgSettingsSaveButton","MfgSettingsDiscardButton","MfgSettingsReloadButton","CheckUpstreamSettingsButton","ImportSettingsCatalogButton"})Check(doc.Descendants().Any(e=>(string?)e.Attribute(x+"Name")==name),"Shared control removed");
     }

@@ -3,6 +3,7 @@ using System.IO;
 using System.Net.Http;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 namespace RenoDXMfgUnlocker;
 
@@ -13,6 +14,9 @@ public sealed record IntelInstallPlan(string Root, string Executable, string Tar
     IReadOnlyList<StreamlineComponentPlanEntry> Entries, IntelIntegration Integration=IntelIntegration.D3D12)
 {
     internal GameFileInventory? Inventory {get;init;}
+    internal GameContext? Game { get; init; }
+    internal string? HostPath { get; init; }
+    internal ReleaseBinding? StandaloneBinding { get; init; }
 }
 
 /// <summary>Pinned to the pair reviewed by the upstream addon, not the newest arbitrary Intel release.</summary>
@@ -34,14 +38,18 @@ public sealed class IntelRuntimeService
     private readonly string store;
     private readonly Func<string,string> version;
     private readonly Func<string,bool> running;
-    public IntelRuntimeService(string store, HttpClient? http = null) : this(store, http,
+    private readonly AdaptiveEvidenceStore? evidence;
+    internal const string StandaloneContractRequired = "This Standalone release has no verified Intel runtime contract.";
+    internal const string StandaloneTargetRequired = "Install the Standalone Intel runtime beside the selected game EXE.";
+    public IntelRuntimeService(string store, HttpClient? http = null) : this(store, http, null) { }
+    internal IntelRuntimeService(string store, HttpClient? http, AdaptiveEvidenceStore? evidence) : this(store, http,
         p => FileVersionInfo.GetVersionInfo(p).FileVersion ?? "", p => {
             try { var processes=Process.GetProcessesByName(Path.GetFileNameWithoutExtension(p));
                 var found=processes.Length>0; foreach(var process in processes) process.Dispose(); return found; }
             catch { return true; }
-        }) { }
-    internal IntelRuntimeService(string store, HttpClient? http, Func<string,string> version, Func<string,bool> running)
-    { this.store=Path.GetFullPath(store); this.http=http ?? new HttpClient {Timeout=TimeSpan.FromMinutes(5)}; this.version=version; this.running=running; }
+        }, evidence) { }
+    internal IntelRuntimeService(string store, HttpClient? http, Func<string,string> version, Func<string,bool> running, AdaptiveEvidenceStore? evidence=null)
+    { this.store=Path.GetFullPath(store); this.http=http ?? new HttpClient {Timeout=TimeSpan.FromMinutes(5)}; this.version=version; this.running=running; this.evidence=evidence; }
     public string PackageDirectory => Path.Combine(store, Commit);
 
     public async Task<VerifiedIntelRuntime> PrepareAsync(IProgress<string>? progress=null, CancellationToken token=default)
@@ -118,12 +126,52 @@ public sealed class IntelRuntimeService
     }
     public async Task<IntelInstallPlan> PreviewAsync(VerifiedIntelRuntime package,string root,string exe,string target,bool confirmedInputs,IntelIntegration integration,CancellationToken token=default)
     {
-        await VerifyPackageAsync(package,token).ConfigureAwait(false);
-        return await Task.Run(()=>BuildPlan(package,root,exe,target,confirmedInputs,integration,token),token).ConfigureAwait(false);
+        return await PreviewAsync(package,GameContext.Create(root,exe) with
+        { SelectedApi=integration==IntelIntegration.D3D12?ReShadeGraphicsApi.Direct3D12:ReShadeGraphicsApi.Vulkan },
+            target,confirmedInputs,integration,token).ConfigureAwait(false);
     }
-    private IntelInstallPlan BuildPlan(VerifiedIntelRuntime package,string root,string exe,string target,bool confirmed,IntelIntegration integration,CancellationToken token)
+
+    internal async Task<IntelInstallPlan> PreviewAsync(VerifiedIntelRuntime package,GameContext game,string target,bool confirmedInputs,IntelIntegration integration,CancellationToken token=default)
     {
-        root=Path.GetFullPath(root); exe=Path.GetFullPath(exe); target=Path.GetFullPath(target);
+        await VerifyPackageAsync(package,token).ConfigureAwait(false);
+        return await Task.Run(()=>BuildPlan(package,game,target,confirmedInputs,integration,token),token).ConfigureAwait(false);
+    }
+
+    private (string Path, string Hash, ReleaseBinding? Binding) ResolveHost(GameContext game, string target, IntelIntegration integration)
+    {
+        var addon=AddonTargetEvidence.AddonPath(game.RuntimeExecutable);
+        EvidencePolicy.SafePath(addon);
+        if (StandalonePlan.FoundBeside(game.RuntimeExecutable).Any())
+        {
+            if (integration!=IntelIntegration.D3D12) throw new InvalidDataException(StandaloneSettingsContract.Api);
+            var file=StandaloneSettingsContract.Observe(game);
+            if (evidence is null) throw new InvalidDataException(StandaloneSettingsContract.Provenance);
+            var snapshot=StandaloneSettingsContract.Bind(evidence,file);
+            if (!SupportsIntegration(file.Artifact.Version,integration)||!StandaloneSettingsContract.HasReviewedIntelLoader(snapshot))
+                throw new InvalidDataException(StandaloneContractRequired);
+            if (!target.Equals(game.RuntimeDirectory,StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException(StandaloneTargetRequired);
+            return (file.Path,file.Artifact.Sha256,snapshot.Binding);
+        }
+        if (!File.Exists(addon)) throw new InvalidDataException(StandaloneSettingsContract.Missing);
+        if (!SupportsIntegration(version(addon),integration))
+            throw new InvalidDataException("Intel runtime installation requires addon 1.5.8.0 or newer and a supported integration. Experimental Vulkan requires addon 1.7.0 or newer and explicit ReShade Vulkan / DLSS input confirmation.");
+        return (addon,Hash(addon),null);
+    }
+
+    private static string ContextHash(string exe, (string Path,string Hash,ReleaseBinding? Binding) host)
+    {
+        var binding=host.Binding;
+        return EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Exe=Hash(exe),host.Path,host.Hash,Tag=binding?.Tag,ReleaseId=binding?.ReleaseId,
+            AssetId=binding?.AssetId,Commit=binding?.Commit,Tree=binding?.Tree
+        }));
+    }
+
+    private IntelInstallPlan BuildPlan(VerifiedIntelRuntime package,GameContext game,string target,bool confirmed,IntelIntegration integration,CancellationToken token)
+    {
+        var root=game.Root;var exe=game.RuntimeExecutable;target=Path.GetFullPath(target);
         RuntimeTargetPolicy.Validate(root,exe,target,true);
         if(!confirmed) throw new InvalidDataException("Confirm the selected graphics API and supported input requirements. Intel files alone cannot add game integration.");
         if(!File.Exists(exe) || !exe.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || !StreamlineStagingEvidenceService.IsStrictChild(root,exe)
@@ -136,10 +184,7 @@ public sealed class IntelRuntimeService
                 && Assets.Take(2).All(a=>File.Exists(Path.Combine(target,a.Name)))))
             throw new InvalidDataException("Intel target must be the running EXE's folder, or its existing _storage_ runtime pair. No guessed root placement is allowed.");
         if(running(exe)) throw new IOException("Close the selected game before preparing or applying Intel runtime changes.");
-        var addon=Path.Combine(exeDirectory,"renodx-mfgunlock.addon64");
-        StreamlineStagingEvidenceService.EnsureNoReparsePoints(root,addon);
-        if(!File.Exists(addon) || !SupportsIntegration(version(addon),integration))
-            throw new InvalidDataException("Intel runtime installation requires addon 1.5.8.0 or newer and a supported integration. Experimental Vulkan requires addon 1.7.0 or newer and explicit ReShade Vulkan / DLSS input confirmation.");
+        var host=ResolveHost(game,target,integration);
         // The explicit destination is the complete write scope. Scanned duplicates are diagnostic only.
         var folders=new HashSet<string>(StringComparer.OrdinalIgnoreCase){target};
         var rows=new List<StreamlineComponentPlanEntry>();
@@ -157,8 +202,9 @@ public sealed class IntelRuntimeService
             rows.Add(new(asset.Name,Path.Combine(package.DirectoryPath,asset.Name),destination,asset.Version.Length==0?"License / notice":asset.Version,asset.Sha256,
                 existingVersion,hash,action,action!="No change",false,action=="No change"?"Identical SHA-256; no write or backup is needed.":"Pinned Intel catalog; only the explicitly confirmed destination is changed. License and notice files accompany the DLLs. Runtime activity and game compatibility remain unverified."));
         }
-        var observation=UnifiedGameInventory.Capture(GameContext.Create(root,exe),rows.Select(r=>r.TargetPath).Where(File.Exists),token);
-        return new(root,exe,target,Hash(exe)+":"+Hash(addon),rows,integration){Inventory=observation};
+        var observation=UnifiedGameInventory.Capture(game,rows.Select(r=>r.TargetPath).Where(File.Exists).Append(host.Path),token);
+        return new(root,exe,target,ContextHash(exe,host),rows,integration)
+        { Inventory=observation,Game=game,HostPath=host.Path,StandaloneBinding=host.Binding };
     }
     private string SafeVersion(string path) { try { return version(path); } catch { return "Unknown version"; } }
     private static string Hash(string path)
@@ -168,7 +214,8 @@ public sealed class IntelRuntimeService
     }
     public async Task<BackupTransactionResult?> InstallAsync(VerifiedIntelRuntime package,IntelInstallPlan displayed,bool confirmedD3d12Inputs,BackupRestoreService backup,IProgress<int>? progress=null,CancellationToken token=default)
     {
-        var fresh=await PreviewAsync(package,displayed.Root,displayed.Executable,displayed.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
+        var game=displayed.Game ?? GameContext.Create(displayed.Root,displayed.Executable);
+        var fresh=await PreviewAsync(package,game,displayed.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
         if(fresh.ContextHash!=displayed.ContextHash || !fresh.Entries.SequenceEqual(displayed.Entries)) throw new InvalidDataException("Intel source, inventory or target changed after Preview. Refresh and confirm again.");
         var files=new List<BackupTransactionFile>();
         foreach(var row in fresh.Entries.Where(e=>e.IsSelected)) {
@@ -179,11 +226,10 @@ public sealed class IntelRuntimeService
         token.ThrowIfCancellationRequested();
         void CheckIdentity()
         {
+            token.ThrowIfCancellationRequested();
             RuntimeTargetPolicy.Validate(fresh.Root,fresh.Executable,fresh.Target,true);
-            var addon=Path.Combine(Path.GetDirectoryName(fresh.Executable)!,"renodx-mfgunlock.addon64");
-            StreamlineStagingEvidenceService.EnsureNoReparsePoints(fresh.Root,addon);
-            if(running(fresh.Executable) || Hash(fresh.Executable)+":"+Hash(addon)!=fresh.ContextHash)
-                throw new IOException("Game process, EXE or addon changed before write.");
+            if(running(fresh.Executable) || ContextHash(fresh.Executable,ResolveHost(game,fresh.Target,fresh.Integration))!=fresh.ContextHash)
+                throw new IOException("Intel source, inventory or target changed after Preview. Refresh and confirm again.");
         }
         async Task VerifyTargets()
         {
@@ -193,7 +239,7 @@ public sealed class IntelRuntimeService
         }
         CheckIdentity();
         // Re-evaluate the complete inventory immediately before handing bytes to the existing transaction authority.
-        var final=await PreviewAsync(package,fresh.Root,fresh.Executable,fresh.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
+        var final=await PreviewAsync(package,game,fresh.Target,confirmedD3d12Inputs,displayed.Integration,token).ConfigureAwait(false);
         if(final.ContextHash!=fresh.ContextHash || !final.Entries.SequenceEqual(fresh.Entries))
             throw new IOException("Intel target inventory changed before write.");
         if(files.Count==0) {

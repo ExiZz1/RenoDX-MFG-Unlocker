@@ -1,9 +1,11 @@
-param([switch]$NoBuild)
+param([switch]$NoBuild,[string]$HistoricalFixtures)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $project=Join-Path $root 'tests/NvidiaComponentScannerChecks/NvidiaComponentScannerChecks.csproj'
 $assembly=Join-Path $root 'tests/NvidiaComponentScannerChecks/bin/Release/net8.0-windows/NvidiaComponentScannerChecks.dll'
 $logs=Join-Path $root 'artifacts/nonvisual-tests'
+$priorFixtureRoot=$env:RENODX_HISTORICAL_FIXTURES
+if($HistoricalFixtures){$env:RENODX_HISTORICAL_FIXTURES=(Resolve-Path -LiteralPath $HistoricalFixtures).ProviderPath}
 New-Item -ItemType Directory -Path $logs -Force|Out-Null
 Push-Location $root
 try{
@@ -23,4 +25,4 @@ try{
  Get-Content (Join-Path $logs 'checks.log')|Where-Object {$_ -match '^(FAIL|SKIP) '}
  Write-Output $summary.Value
  exit $exit
-}finally{Pop-Location}
+}finally{Pop-Location; $env:RENODX_HISTORICAL_FIXTURES=$priorFixtureRoot}

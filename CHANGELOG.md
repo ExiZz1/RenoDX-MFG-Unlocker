@@ -1,3 +1,10 @@
+# v1.7.0
+
+- Added official Standalone release management, installation and recovery.
+- Added separate settings evidence for both hosts and ten verified Standalone editors.
+- Fixed Intel Preview and Commit for a verified Standalone host.
+- Fixed diagnostics tab separation, Core log coverage and compact layout regressions.
+
 # RenoDX MFG Unlocker v1.6.0
 
 Changes since v1.5.2 Stable:

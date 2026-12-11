@@ -172,7 +172,8 @@ public partial class MainWindow
             if (!MfgUserData.IsProfileNameValid(name.Text.Trim())) return;
             if (values.Length == 0)
             { ShowThemeDialog("MFG profiles", "No editable settings are available to save in a profile.", true); return; }
-            var profile = MfgUserData.Validate(new(1, name.Text.Trim(), values));
+            var profile = MfgUserData.Validate(new(1, name.Text.Trim(), values)
+            { Host = settingsStandalone.IsChecked == true ? "Standalone" : null });
             if (profiles.Any(p => string.Equals(p.Name, profile.Name, StringComparison.OrdinalIgnoreCase)) &&
                 !ShowThemeConfirmation("Replace local profile?", profile.Name, window)) return;
             Store(profile);
@@ -240,6 +241,11 @@ public partial class MainWindow
     private void PreviewMfgProfile(MfgUserProfile profile, Window owner)
     {
         MfgUserData.Validate(profile);
+        if (!profile.AppliesTo(settingsStandalone.IsChecked == true))
+        {
+            ShowComponentDetails("Preview profile", LocalizedPresentation.Language.Lookup("This profile belongs to the other MFG host."), owner);
+            return;
+        }
         UpdateMfgSettingsButtons();
         var current = ProfileRows().ToDictionary(i => i.Display.Identity, StringComparer.OrdinalIgnoreCase);
         var eligible = CanStageSettings();
@@ -281,6 +287,8 @@ public partial class MainWindow
             {
                 var candidate = document.Rows.Where(r => Value(r) is not null && Value(r) != r.State?.EffectiveValue)
                     .ToDictionary(r => r.Definition.Key, r => Value(r)!, StringComparer.OrdinalIgnoreCase);
+                if (document.Service.IsStandaloneWriter)
+                    StandaloneSettingsContract.IncludeMethodPair(candidate, document.Rows.Select(row => (row.Definition.Key, Value(row))));
                 document.Service.CreateUpdatedBytes(document.Snapshot, candidate);
             }
         }

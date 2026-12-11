@@ -109,6 +109,6 @@ internal static class Dev5LocalizationChecks
         var l=new UiLocalization();Check(!l.GetCatalog("en-US").Keys.Any(k=>Regex.IsMatch(k,@"^\s*\{\d+\}\s*$")),"Catch-all template added");
         foreach(var c in Cultures){var text=l.Lookup("XeMFG SDK output at {0} · enabled={1} · frames_presented={2} · interpolation_result={3} · tensor_launches={4}",c);foreach(var field in new[]{"enabled={1}","frames_presented={2}","interpolation_result={3}","tensor_launches={4}"})Check(text.Contains(field),"SDK identifier translated");}
         var xaml=XDocument.Load(Path.Combine(Root,"RenoDXMfgUnlocker/MainWindow.xaml"));XNamespace x="http://schemas.microsoft.com/winfx/2006/xaml";Check(xaml.Descendants().Any(e=>(string?)e.Attribute(x+"Name")=="CheckUpstreamSettingsButton"),"Upstream check removed");
-        var code=File.ReadAllText(Path.Combine(Root,"RenoDXMfgUnlocker/MainWindow.SettingsCatalog.cs"));Check(code.Contains("MfgUpstreamSettingsPresentation.Render("),"Late upstream text bypasses localized presenter");
+        var code=File.ReadAllText(Path.Combine(Root,"RenoDXMfgUnlocker/MainWindow.SettingsSources.cs"));Check(code.Contains("MfgUpstreamSettingsPresentation.Render("),"Late upstream text bypasses localized presenter");
     }
 }

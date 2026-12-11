@@ -62,17 +62,17 @@ public partial class MainWindow
         resumeDiagnostics?.Invoke();
     }
 
-    private void OpenRecoveryPage(string? historyTransaction = null)
+    private void OpenRecoveryPage(string? historyTransaction = null, string? focusTransaction = null, StandaloneRestoreChoice? standaloneChoice = null)
     {
         if (AnyFileOperationBusy) return;
         ResetToolPagesForTarget();
-        if (RecoveryPage.Content is null || historyTransaction != recoveryHistoryTransaction)
+        if (RecoveryPage.Content is null || historyTransaction != recoveryHistoryTransaction || focusTransaction is not null)
         {
             LoadSettingsCatalog();
             recoveryHistoryTransaction = historyTransaction;
             refreshRecoveryLanguage = null;
             RecoveryPage.Content = selectedGameRoot is {} root
-                ? BuildRecoveryPage(root, selectedExe, historyTransaction, CreateBackupService(root))
+                ? BuildRecoveryPage(root, selectedExe, historyTransaction, CreateBackupService(root), focusTransaction, standaloneChoice)
                 : EmptyToolPage("Backup & Recovery", "Select a game before reviewing its component transactions.");
         }
         SetPage(AppPage.Recovery);
@@ -94,7 +94,8 @@ public partial class MainWindow
         return panel;
     }
 
-    private FrameworkElement BuildRecoveryPage(string root, string? exe, string? historyId, BackupRestoreService service)
+    private FrameworkElement BuildRecoveryPage(string root, string? exe, string? historyId, BackupRestoreService service, string? focusTransaction = null,
+        StandaloneRestoreChoice? standaloneChoice = null)
     {
         var grid = new Grid();
         grid.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -230,6 +231,9 @@ public partial class MainWindow
         {
             if (preview is not {} selected || list.SelectedItem is not ListBoxItem { Tag: BackupTransactionInfo info }) return;
             var language = LocalizedPresentation.Language;
+            var homeChoice = selected.TransactionId == standaloneChoice?.TransactionId ? standaloneChoice : null;
+            var choiceMatches = homeChoice is null || StandaloneRestoreChoice.Read(selected, homeChoice.RelativeTarget) == homeChoice;
+            restore.Content = language.Lookup(homeChoice?.Label ?? "Restore selected transaction");
             var body = new StackPanel();
             var summary = new StackPanel();
             var heading = ToolText(RecoveryDescription.Title(info, changes, language), 17);
@@ -281,7 +285,7 @@ public partial class MainWindow
             body.Children.Add(PageSectionHeading("Affected transaction files", "Icon_sources"));
             body.Children.Add(RestorePreviewContent(selected, root, this, scrollContent: false, showStatus: false));
             detail.Content = body;
-            restore.IsEnabled = !recoveryBusy && selected.CanRestore && HistoryAllows(selected) && RecordedTargetMatches(recordedTarget) && !blockedByNewerSave &&
+            restore.IsEnabled = choiceMatches && !recoveryBusy && selected.CanRestore && HistoryAllows(selected) && RecordedTargetMatches(recordedTarget) && !blockedByNewerSave &&
                 currentExecutable && !running;
             status.Text = operationError.Length > 0 ? operationError :
                 blockedByNewerSave ? BackupRestoreService.NewerHistory : !HistoryAllows(selected) || !RecordedTargetMatches(recordedTarget)
@@ -412,7 +416,9 @@ public partial class MainWindow
             try
             {
                 var fresh = await Task.Run(() => service.PreviewRestore(root, selected.TransactionId));
-                if (!fresh.CanRestore || !HistoryAllows(fresh))
+                var homeChoice = fresh.TransactionId == standaloneChoice?.TransactionId ? standaloneChoice : null;
+                if (!fresh.CanRestore || !HistoryAllows(fresh) ||
+                    homeChoice is not null && StandaloneRestoreChoice.Read(fresh, homeChoice.RelativeTarget) != homeChoice)
                 {
                     preview = fresh;
                     RenderDetails();
@@ -422,14 +428,17 @@ public partial class MainWindow
                 var warning = configuration
                     ? LocalizedPresentation.Language.Lookup("This restores whole configuration files from the selected save, including settings outside the history list.") + "\n\n"
                     : "";
-                if (!ShowThemeConfirmation("Confirm restore", warning + RestoreConfirmationText(root, fresh), this)) return;
+                if (!ShowThemeConfirmation(homeChoice?.Label ?? "Confirm restore", warning + RestoreConfirmationText(root, fresh), this)) return;
                 if (!IsCurrent() || !HasCurrentExecutable() || IsSelectedGameProcessRunning(exe, out _))
                     throw new IOException("Select the same game and close it before restoring files.");
                 attempted = true;
+                var contextRevision = standaloneRevision;
                 var result = configuration
                     ? await service.RestoreSettingsHistoryAsync(root, selected.TransactionId)
-                    : await service.RestoreAsync(root, selected.TransactionId);
+                    : await service.RestoreWithContextAsync(root, selected.TransactionId,
+                        () => Dispatcher.Invoke(() => contextRevision == standaloneRevision && IsCurrent() && HasCurrentExecutable()));
                 Log("Restore transaction completed: " + result.TransactionId + " · " + result.Status);
+                RefreshStandaloneObservation();
                 await Load(selected.TransactionId);
             }
             catch (Exception ex)
@@ -455,7 +464,7 @@ public partial class MainWindow
             }
         };
         detail.Content = ToolText("Select a transaction to verify its manifest and preview recovery.");
-        _ = Load();
+        _ = Load(focusTransaction);
         return grid;
     }
 }

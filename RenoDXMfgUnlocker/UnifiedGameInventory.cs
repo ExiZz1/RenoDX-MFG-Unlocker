@@ -21,7 +21,7 @@ internal sealed record GameContext(string Identity, string Root, string RuntimeE
     }
 }
 
-[Flags] internal enum ObservedFileRole { Other=0, SelectedRuntimeExe=1, LauncherExe=2, Addon=4, Configuration=8, Log=16, RuntimeCandidate=32, HostedCandidate=64, BackupCandidate=128, ConfirmedBackup=256, GameComponentCandidate=512, OriginalGameComponent=1024 }
+[Flags] internal enum ObservedFileRole { Other=0, SelectedRuntimeExe=1, LauncherExe=2, Addon=4, Configuration=8, Log=16, RuntimeCandidate=32, HostedCandidate=64, BackupCandidate=128, ConfirmedBackup=256, GameComponentCandidate=512, OriginalGameComponent=1024, StandaloneCandidate=2048 }
 internal enum LoaderPriority { Unknown, ContractReported }
 internal sealed record FileObservation(string Path,string RelativePath,string Name,string Version,string Architecture,long? Size,string? Sha256,
     ProvenanceState Provenance,string PublisherEvidence,ObservedFileRole Role,RuntimeActivity LoadedState,LoaderPriority Priority,string? SessionIdentity,string ObservationStatus);
@@ -100,8 +100,15 @@ internal static class UnifiedGameInventory
                     if(Path.GetExtension(path).Equals(".dll",StringComparison.OrdinalIgnoreCase)||Path.GetExtension(path).Equals(".exe",StringComparison.OrdinalIgnoreCase)
                         ||Path.GetExtension(path).Equals(".addon64",StringComparison.OrdinalIgnoreCase)){
                         input.Position=0;
-                        try{using var pe=new PEReader(input,PEStreamOptions.LeaveOpen);arch=pe.PEHeaders.CoffHeader.Machine.ToString();}catch(BadImageFormatException){}
                         version=TechnicalVersionDisplay.Format(System.Diagnostics.FileVersionInfo.GetVersionInfo(path).FileVersion);if(string.IsNullOrWhiteSpace(version))version="Unknown";
+                        try
+                        {
+                            using var pe = new PEReader(input, PEStreamOptions.LeaveOpen);
+                            arch = pe.PEHeaders.CoffHeader.Machine.ToString();
+                            if (StandalonePlan.HostSlots.Contains(name, StringComparer.OrdinalIgnoreCase) && StandaloneBinary.NativeX64(pe, dll: true) && StandaloneBinary.ExportedVersion(pe) is { } coreVersion)
+                            { role |= ObservedFileRole.StandaloneCandidate; version = coreVersion; }
+                        }
+                        catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or OverflowException) { }
                     }
                     before.Refresh();if(!before.Exists||before.Length!=length||before.LastWriteTimeUtc!=stamp){hash=null;status="ChangedDuringObservation";complete=false;}
                 }

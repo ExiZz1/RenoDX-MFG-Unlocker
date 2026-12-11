@@ -55,7 +55,18 @@ internal static class Dev3SettingsChecks
     }
     private static void Versions()
     {
-        using var f=new Fixture();foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0","2.0.0"})foreach(var key in QueueKeys)Check(Availability(f,f.Load(version),key).Required?.Key=="XeFGFlipQueue","Future version incorrectly blocked");
+        using var f=new Fixture();foreach(var version in new[]{"1.8.0","1.8.1","1.8.2","1.9.0"})foreach(var key in QueueKeys)Check(Availability(f,f.Load(version),key).Required?.Key=="XeFGFlipQueue","Supported version lost its queue prerequisite");
+        foreach(var version in new[]{"1.10.0","2.0.0"})
+        {
+            var snapshot=f.Load(version);
+            foreach(var key in new[]{"XeFGFlipQueueBufferPct","XeFGFlipQueueFirst"})
+            {
+                Check(!snapshot.Settings.Any(s=>s.Definition.Key==key)&&!Availability(f,snapshot,key,new(){{"XeFGFlipQueue","1"}}).CanEdit,
+                    "A retired queue editor was exposed.");
+                Reject(()=>f.Service.CreateUpdatedBytes(snapshot,new Dictionary<string,string>{{key,"1"}}));
+            }
+            Check(Availability(f,snapshot,"XeFGNativeBuffers").Required?.Key=="XeFGFlipQueue","Future version lost its supported native buffer prerequisite");
+        }
         Check(!f.Load("1.7.9").Settings.Any(x=>QueueKeys.Contains(x.Definition.Key)),"Pre-1.8 schema gained fields");Check(!Availability(f,f.Load("1.7.9"),QueueKeys[0]).CanEdit,"Version floor bypassed");Check(Availability(f,f.Load("unknown"),QueueKeys[0]).MessageKey.Contains("version"),"Unknown version has misleading dependency message");
     }
     private static void Reasons()

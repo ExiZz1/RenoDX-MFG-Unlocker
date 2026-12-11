@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace RenoDXMfgUnlocker;
 
-internal enum PlanDestinationRole { RuntimeDirectory, ExistingIntelStorage, HostedDirectory, SettingsConfiguration, AuthenticatedRestore }
+internal enum PlanDestinationRole { RuntimeDirectory, ExistingIntelStorage, HostedDirectory, SettingsConfiguration, AuthenticatedRestore, StandaloneProxy }
 internal enum PlanActionKind { NoOp, Create, Replace, IniPatch, RestoreOriginal, RemoveTransactionFile, Blocked }
 internal enum PlanOwnership { Unknown, GameOwnedObserved, AuthenticatedTransaction, ExplicitLegacyMaintenance }
 internal enum PlanReadiness { NeedsEvidence, NeedsReview, Conflict, ShadowPreviewReady }
@@ -40,7 +40,10 @@ internal sealed record InstallationPlan(string Epoch,AdaptivePreparationOperatio
 
 internal sealed record PlanInput(AdaptivePreparationOperation Operation,GameFileInventory? Inventory,PlanEpoch Context,PlanDimensions Dimensions,
     ArtifactIdentity? Addon,ReleaseBinding? Binding,ImmutableArray<AdaptiveEvidenceReference> Evidence,ImmutableArray<PlanRequirement> Requirements,
-    ImmutableArray<PlanPackage> Packages);
+    ImmutableArray<PlanPackage> Packages)
+{
+    internal string? WatchedHostPath { get; init; }
+}
 
 /// <summary>Immutable intent compiler. Not an installer and never a filesystem capability.</summary>
 internal static class AdaptiveInstallationPlanner
@@ -107,6 +110,7 @@ internal static class AdaptiveInstallationPlanner
             conflicts.Add(new(c.Observation.Path,null,"Adaptive.Plan.GameOwnedOrUnknownStreamline",true));
         foreach(var s in entries.Where(s=>s.ProposedValue is not null&&!s.Editable))reasons.Add("Adaptive.Plan.SettingReadOnly:"+s.Key);
         var watch=actions.Select(a=>a.TargetPath).Append(game.RuntimeExecutable)
+            .Concat(input.WatchedHostPath is { } host ? [host] : [])
             .Concat(input.Operation==AdaptivePreparationOperation.Restore?[]:copies.Where(c=>(c.Observation.Role&ObservedFileRole.Addon)!=0).Select(c=>c.Observation.Path))
             .Concat(actions.Where(a=>a.SourcePath is not null&&a.Kind!=PlanActionKind.NoOp).Select(a=>a.SourcePath!))
             .Concat(input.Operation==AdaptivePreparationOperation.Restore?[]:input.Packages.SelectMany(p=>p.Members).Select(m=>m.SourcePath)).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -147,6 +151,7 @@ internal static class AdaptiveInstallationPlanner
             PlanDestinationRole.HostedDirectory=>operation==AdaptivePreparationOperation.HostedInstall&&Same(parent,Path.Combine(game.RuntimeDirectory,HostedStreamlineInstaller.Folder)),
             PlanDestinationRole.SettingsConfiguration=>operation is AdaptivePreparationOperation.SettingsSave or AdaptivePreparationOperation.SettingsPreview&&Same(parent,game.RuntimeDirectory)&&name is "ReShade.ini" or "MFGAdaUnlock.ini",
             PlanDestinationRole.AuthenticatedRestore=>operation==AdaptivePreparationOperation.Restore,
+            PlanDestinationRole.StandaloneProxy=>operation==AdaptivePreparationOperation.StandaloneInstall&&Same(parent,game.RuntimeDirectory)&&StandalonePlan.IsSlot(name)&&action.Kind is PlanActionKind.Create or PlanActionKind.Replace,
             _=>false};
         if(!valid)throw new InvalidDataException("Destination role is outside the compiled route.");
         if(action.Kind==PlanActionKind.RemoveTransactionFile&&action.Role!=PlanDestinationRole.AuthenticatedRestore)throw new InvalidDataException("Only authenticated Restore can describe removal.");

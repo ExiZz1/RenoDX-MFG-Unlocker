@@ -11,7 +11,7 @@ public partial class MainWindow
     private EvidenceObservation? adaptiveProvenance;
     private SemanticAnalysis? adaptiveSemantics;
     private System.Collections.Immutable.ImmutableArray<AdaptiveCapabilityDecision> adaptiveCapabilities=[];
-    private void ResetAdaptiveContext(){InvalidatePrelaunchPlans();adaptiveInventoryRequests.Invalidate();adaptiveDecisionRequests.Invalidate();adaptiveProvenance=null;adaptiveSemantics=null;adaptiveCapabilities=[];}
+    private void ResetAdaptiveContext(){InvalidatePrelaunchPlans();ClearSettingsSourceReports();adaptiveInventoryRequests.Invalidate();adaptiveDecisionRequests.Invalidate();adaptiveProvenance=null;adaptiveSemantics=null;adaptiveCapabilities=[];}
     private InventoryCoordinator.Request BeginAdaptiveInventory(string root,string exe)=>adaptiveInventoryRequests.Begin(GameContext.Create(root,exe));
     private bool PublishAdaptiveInventory(InventoryCoordinator.Request request,NvidiaComponentScanResult scan)
     {

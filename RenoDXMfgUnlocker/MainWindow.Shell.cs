@@ -104,6 +104,7 @@ public partial class MainWindow
             AppPage.NvidiaComponents or AppPage.AdvancedRuntime => NvidiaComponentsNavButton,
             AppPage.MfgSettings => MfgSettingsNavButton,
             AppPage.Community => ShellCommunityButton,
+            AppPage.Guide => ShellGuideButton,
             AppPage.Diagnostics => ShellDiagnosticsButton,
             AppPage.Recovery => ShellRecoveryButton,
             AppPage.Preferences => ApplicationSettingsNavButton,
@@ -155,6 +156,12 @@ public partial class MainWindow
             : !known||string.IsNullOrEmpty(evidence!.Version)
                 ? language.Lookup("File found · version unconfirmed")
                 : language.Format("Last inspected version {0}",evidence.Version);
+        if (standaloneHome is { Files.Length: > 0 })
+            ShellGameAddon.Text = (addonFilePresent ? ShellGameAddon.Text + " · " : "") +
+                (standaloneHome.Files.Length == 1
+                    ? StandaloneLibraryLabel(language, standaloneHome.Files[0].Artifact.Version, Path.GetFileName(standaloneHome.Files[0].Path))
+                    : language.Lookup("Several Standalone candidates were found."));
+        RenderStandaloneControls();
         var source = language.Format("Catalog revision {0}", (signedSettingsBaseline ?? mfgUnlockSettings.Catalog).Revision);
         if (settingsCatalogError is not null) source += " · " + language.Lookup("Review Sources for details");
         MfgSourceSummary.Text = ShellGameAddon.Text + " · " + source;
@@ -211,5 +218,6 @@ public partial class MainWindow
         }
         if (section == MfgSection.Profiles) PopulateMfgProfileSection();
         if (section == MfgSection.History) PopulateMfgHistorySection();
+        if (section == MfgSection.Sources) UpdateUpstreamPresentation();
     }
 }

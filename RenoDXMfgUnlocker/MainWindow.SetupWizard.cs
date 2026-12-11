@@ -44,7 +44,8 @@ public partial class MainWindow
         string? target=null;string? targetConfirmedForExe=null;IntelInstallPlan? intelPlan=null;StreamlineComponentPlan? nvidiaPlan=null;
         VerifiedIntelRuntime? intelPackage=null;VerifiedStreamlineStage? stage=null;VerifiedDlssGProvider? provider=null;
         StreamlineSdkAsset? asset=null;CancellationTokenSource? operation=null;
-        var intelService=new IntelRuntimeService(Path.Combine(localDataRoot, "Intel"));
+        var intelService=new IntelRuntimeService(Path.Combine(localDataRoot, "Intel"),null,AdaptiveStore);
+        PrelaunchTicket? intelTicket=null;
         var gamePicker=new ComboBox {ItemsSource=games,DisplayMemberPath="Name",SelectedItem=GamesCombo.SelectedItem,Margin=new Thickness(0,6,0,10),HorizontalAlignment=HorizontalAlignment.Stretch};
         var sdkPicker=new ComboBox {DisplayMemberPath="Label",Margin=new Thickness(0,10,0,10),HorizontalAlignment=HorizontalAlignment.Stretch};
         LocalizedPresentation.SetPreserveOriginal(gamePicker,true);
@@ -411,7 +412,8 @@ public partial class MainWindow
             if(busy || AnyFileOperationBusy) return;busy=true;wizardOperationBusy=true;operation=new CancellationTokenSource();content.IsEnabled=false;view.ReviewActionsPanel.IsEnabled=false;view.ReviewConditionsPanel.IsEnabled=false;view.NavigationPanel.IsEnabled=false;back.IsEnabled=false;next.IsEnabled=false;cancel.Content="Cancel operation";view.OperationProgress.IsIndeterminate=true;view.OperationProgress.Visibility=Visibility.Visible;
             try {await action(operation.Token);}
             catch(OperationCanceledException){Invalidate();if(step==4||(step==3&&intel))Render();status.Text="Cancelled. Completed writes are rolled back where safe; inspect Restore if an error is reported.";}
-            catch(Exception ex){Invalidate();if(step==4||(step==3&&intel))Render();status.Text="Stopped: "+ExplainRuntimeError(ex.Message);Log("Setup Wizard: "+ex.Message);}
+            catch(Exception ex){Invalidate();if(step==4||(step==3&&intel))Render();var language=LocalizedPresentation.Language;
+                status.Text=language.Format("Stopped: {0}",MfgSettingsDisplay.Error(ExplainRuntimeError(ex.Message),language));Log("Setup Wizard: "+ex.Message);}
             finally {operation.Dispose();operation=null;busy=false;wizardOperationBusy=false;content.IsEnabled=true;view.ReviewActionsPanel.IsEnabled=true;view.ReviewConditionsPanel.IsEnabled=true;view.NavigationPanel.IsEnabled=true;view.OperationProgress.Visibility=Visibility.Collapsed;back.IsEnabled=step>0;RefreshNext();cancel.Content="Close";}
         }
         async Task LoadSdks()=>await Run(async token=>{
@@ -426,9 +428,14 @@ public partial class MainWindow
         async Task Preview(CancellationToken token)
         {
             if(!CurrentTarget()) throw new InvalidDataException("Select a game and explicitly confirm its target folder again.");
-            var planTicket=Prelaunch.Context(GameContext.Create(selectedGameRoot!,selectedExe!) with {SelectedApi=integration==IntelIntegration.D3D12?ReShadeGraphicsApi.Direct3D12:ReShadeGraphicsApi.Vulkan});
+            var actualGame=intel?StandaloneGame():GameContext.Create(selectedGameRoot!,selectedExe!);
+            var planTicket=Prelaunch.Context(intel?actualGame:actualGame with {SelectedApi=integration==IntelIntegration.D3D12?ReShadeGraphicsApi.Direct3D12:ReShadeGraphicsApi.Vulkan});
             if(hosted)LegacyHostedApplicationScope.Validate(AddonTargetEvidence.Read(selectedGameRoot!,selectedExe!),ReviewedFrameGenerationContract(selectedAddonEvidence?.Version));
-            if(intel) intelPlan=await intelService.PreviewAsync(intelPackage ?? throw new InvalidDataException("Prepare Intel runtime first."),selectedGameRoot!,selectedExe!,target!,InputsReady(),integration,token);
+            if(intel) {
+                using var previewCancellation=CancellationTokenSource.CreateLinkedTokenSource(token,planTicket.Token);
+                intelPlan=await intelService.PreviewAsync(intelPackage ?? throw new InvalidDataException("Prepare Intel runtime first."),actualGame,target!,InputsReady(),integration,previewCancellation.Token);
+                intelTicket=planTicket;
+            }
             else if(hosted)nvidiaPlan=await HostedInstaller().PreviewAsync(stage ?? throw new InvalidDataException("Prepare the SDK first."),provider,
                 selectedGameRoot!,selectedExe!,integration,InputsReady(),token);
             else nvidiaPlan=await GetAdvancedInstaller(selectedGameRoot).PreviewAsync(stage ?? throw new InvalidDataException("Prepare the SDK first."),selectedGameRoot!,selectedExe!,target!,inputsConfirmed,token,provider);
@@ -495,7 +502,10 @@ public partial class MainWindow
                 var progress=new Progress<int>(p=>{status.Text=$"Applying transaction: {p}%";view.OperationProgress.Value=p;});
                 if(intel) {
                     var root=selectedGameRoot!;var exe=selectedExe!;
-                    var result=await intelService.InstallAsync(intelPackage!,intelPlan!,InputsReady(),CreateBackupService(root),progress,token);
+                    if(intelTicket is null||!Prelaunch.IsCurrent(intelTicket)||StandaloneGame()!=intelTicket.Game)
+                        throw new InvalidDataException("Adaptive6.Stale");
+                    using var installCancellation=CancellationTokenSource.CreateLinkedTokenSource(token,intelTicket.Token);
+                    var result=await intelService.InstallAsync(intelPackage!,intelPlan!,InputsReady(),CreateBackupService(root),progress,installCancellation.Token);
                     resultText=result is null?"Already configured: every pinned file hash matches. No transaction was needed.":$"Files installed and hashes verified. Transaction {result.TransactionId}: {result.Status}.";
                     await RefreshAddonAfterInstallAsync(root,exe);
                 } else if(hosted) {

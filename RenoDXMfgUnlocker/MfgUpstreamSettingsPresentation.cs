@@ -8,7 +8,7 @@ internal static class MfgUpstreamSettingsPresentation
     internal static string StatusKey(UpstreamSettingsAnalysis analysis,int reviewCount,bool approved=false) =>
         analysis.Status switch {
             UpstreamAnalysisStatus.Unsupported when analysis.DeclarationAnalysisComplete =>
-                "Source analysis complete. Recognized {0} parameters. Editing new settings requires verified compatibility.",
+                "The source declarations were parsed. Writing new settings requires a separately verified editor contract.",
             UpstreamAnalysisStatus.Unsupported when analysis.ParsedCount>0 => "Partial source analysis. Editing approval is unavailable.",
             UpstreamAnalysisStatus.Partial when !analysis.CanReview=>"Partial source analysis. Editing approval is unavailable.",
             UpstreamAnalysisStatus.Partial=>"Partial source analysis. Verified independent settings can be reviewed; unresolved settings remain read-only.",
@@ -24,6 +24,9 @@ internal static class MfgUpstreamSettingsPresentation
             "Declarations: {0} \u00b7 Recognized: {1} \u00b7 Unsupported: {2} \u00b7 Eligible for approval: {3}",
             analysis.DeclarationCount,analysis.ParsedCount,analysis.DeclarationCount-analysis.ParsedCount,reviewCount);
 
+    internal static int UniqueIniKeyCount(UpstreamSettingsAnalysis analysis) =>
+        analysis.Findings.Select(f => f.Section + "\0" + f.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+
     internal static bool IsApproved(UpstreamSettingsAnalysis current,UpstreamSettingsAnalysis? approved) =>
         approved?.CanApplyCachedApproval == true && current.CanReview &&
         current.Snapshot.Tag==approved.Snapshot.Tag && current.Snapshot.Commit==approved.Snapshot.Commit &&
@@ -33,7 +36,8 @@ internal static class MfgUpstreamSettingsPresentation
     private static HashSet<string> ProtectedIds(MfgDynamicSettingsCatalog baseline,string version) =>
         new[]{false,true}.SelectMany(x=>{
             var service=new MfgUnlockSettingsService(x,baseline);
-            return service.DefinitionsFor(version).Select(d=> service.ConfigFileName+"|"+service.SectionFor(d)+"|"+d.Key);
+            return service.DefinitionsFor(version).Where(d => d.CatalogEntry?.Type != "ReadOnly")
+                .Select(d=> service.ConfigFileName+"|"+service.SectionFor(d)+"|"+d.Key);
         }).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal static string Summary(UpstreamSettingsAnalysis analysis,MfgDynamicSettingsCatalog baseline,int eligible,bool approved,UiLocalization language)
@@ -42,9 +46,12 @@ internal static class MfgUpstreamSettingsPresentation
         var declared=analysis.Findings.Where(f=>f.DeclaredMetadata is not null).ToArray();
         var protectedCount=declared.Count(f=>protectedIds.Contains(f.Id));
         var contextual=declared.Count(f=>f.IsContextual && !protectedIds.Contains(f.Id));
-        var counts=language.Format("Recognized: {0} | Protected editors: {1} | Available for approval: {2} | Contextual read-only: {3} | Unrecognized: {4}",
+        var counts=language.Format("Parsed declarations: {0} | Protected editors: {1} | Available for approval: {2} | Contextual read-only: {3} | Unrecognized declarations: {4}",
             analysis.ParsedCount,protectedCount,approved?0:eligible,contextual,Math.Max(0,analysis.DeclarationCount-analysis.ParsedCount));
+        var found = UniqueIniKeyCount(analysis);
+        var other = Math.Max(0, declared.Length - protectedCount - contextual - eligible);
         return language.Format(StatusKey(analysis,eligible,approved),analysis.ParsedCount)+"\n"+counts
+            +"\n"+language.Format("Found INI keys: {0} | Other read-only declarations: {1}", found, other)
             +(approved?"\n"+language.Format("Approved source editors: {0}",eligible):"");
     }
 

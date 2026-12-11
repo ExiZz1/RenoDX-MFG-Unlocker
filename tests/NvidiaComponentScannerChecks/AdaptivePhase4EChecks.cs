@@ -7,7 +7,7 @@ using RenoDXMfgUnlocker;
 internal static class AdaptivePhase4EChecks
 {
     private const string Prefix="src/addons/mfgunlock/";
-    private static string Root=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static string Root=>HistoricalFixtures.Root;
     private static readonly List<object> Results=[];
     private static Dictionary<string,string> Read(string path){using var j=JsonDocument.Parse(File.ReadAllText(path));return j.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!);}
     private static Dictionary<string,string> Files()=>Read(Path.Combine(Root,"phase3/training/1.10.1.case.json")).Where(p=>p.Key==Prefix+"backend_selection.hpp"||p.Key==Prefix+"config_store.hpp"||p.Key==Prefix+"sl_host.hpp").ToDictionary(p=>p.Key,p=>p.Value);

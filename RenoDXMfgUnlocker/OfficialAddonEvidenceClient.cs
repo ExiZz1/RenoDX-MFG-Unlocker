@@ -48,17 +48,17 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
         }
         throw new InvalidDataException("Evidence redirect limit exceeded.");
     }
-    private async Task<AssetMetadata> Metadata(string tag, string assetName, CancellationToken token)
+    private async Task<AssetMetadata> Metadata(string tag, string assetName, CancellationToken token, bool allowPrerelease = false)
     {
         if (!EvidencePolicy.Tag(tag) || assetName.Length is < 1 or > 180 || Path.GetFileName(assetName) != assetName
             || assetName.IndexOfAny(['/', '\\', ':']) >= 0) throw new InvalidDataException("Invalid release selection.");
         using var d = JsonDocument.Parse(await Read(Api + "releases/tags/" + Uri.EscapeDataString(tag), 1024 * 1024, token).ConfigureAwait(false));
         var r = d.RootElement;
-        if (r.GetProperty("tag_name").GetString() != tag || r.GetProperty("draft").GetBoolean() || r.GetProperty("prerelease").GetBoolean()
+        if (r.GetProperty("tag_name").GetString() != tag || r.GetProperty("draft").GetBoolean() || !allowPrerelease && r.GetProperty("prerelease").GetBoolean()
             || !EvidencePolicy.ReleasePage(r.GetProperty("html_url").GetString(),tag))
             throw new InvalidDataException("Unofficial or unstable release metadata.");
-        var assets = r.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("name").GetString() == assetName).ToArray();
-        if (assets.Length != 1) throw new HttpRequestException("Official asset is unavailable.", null, HttpStatusCode.NotFound);
+        var assets = r.GetProperty("assets").EnumerateArray().Where(a => string.Equals(a.GetProperty("name").GetString(), assetName, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (assets.Length != 1 || assets[0].GetProperty("name").GetString() != assetName) throw new HttpRequestException("Official asset is unavailable.", null, HttpStatusCode.NotFound);
         var a = assets[0]; var url = a.GetProperty("browser_download_url").GetString() ?? "";
         if (url != EvidencePolicy.AssetUrl(tag,assetName))
             throw new InvalidDataException("Unofficial addon asset URL.");
@@ -74,23 +74,81 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
         if (!EvidencePolicy.Hash(c, 40) || !EvidencePolicy.Hash(t, 40)) throw new InvalidDataException("Unknown Git identity.");
         return (c, t);
     }
-    internal async Task<EvidenceObservation> BindAsync(string installedPath, string tag, string assetName, bool offline = false, CancellationToken token = default)
+    internal async Task<(byte[] Bytes, EvidenceSnapshot Snapshot, string Identity)> DownloadStandaloneAsync(MfgReleaseAsset selected, CancellationToken token)
+    {
+        if (selected is not { Kind: MfgAssetKind.Standalone, Name: MfgReleaseAsset.StandaloneName, Prerelease: false })
+            throw new InvalidDataException("Select an official stable Standalone release.");
+        var metadata = await Metadata(selected.Tag, selected.Name, token).ConfigureAwait(false);
+        if (!SameSelection(metadata, selected) || !metadata.Digest.StartsWith("sha256:", StringComparison.Ordinal) ||
+            !EvidencePolicy.Hash(metadata.Digest[7..])) throw new InvalidDataException("The selected release asset identity changed or has no verified digest.");
+        var bytes = await Read(metadata.Url, 100 * 1024 * 1024, token, true).ConfigureAwait(false);
+        using var stream = new MemoryStream(bytes, writable: false);
+        var artifact = StandaloneBinary.Read(stream) ?? throw new InvalidDataException("The downloaded file is not a native x64 Standalone DLL.");
+        if (!MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(selected.Tag, out var version) || EvidencePolicy.StableVersion(version.ToString()) != artifact.Version)
+            throw new InvalidDataException("Standalone binary version and official release differ.");
+        var bound = await BindCore(null, artifact, selected.Tag, selected.Name, false, token, metadata, bytes).ConfigureAwait(false);
+        if (bound.Offline || bound.Snapshot is null || bound.HistoricalIdentity is null)
+            throw new InvalidDataException("Could not verify the selected Standalone release: " + bound.Status);
+        return (bytes, bound.Snapshot, bound.HistoricalIdentity);
+    }
+
+    private static bool SameSelection(AssetMetadata metadata, MfgReleaseAsset selected) =>
+        metadata.ReleaseId == selected.ReleaseId && metadata.AssetId == selected.AssetId && metadata.Size == selected.Size &&
+        metadata.Url == selected.Url && metadata.Digest == selected.Digest && metadata.Updated == selected.Updated;
+
+    internal async Task<(byte[] Bytes, Func<CancellationToken, Task> Revalidate)> DownloadAddonAsync(MfgReleaseAsset selected, CancellationToken token)
+    {
+        if (selected is not { Kind: MfgAssetKind.Addon, Name: MfgReleaseAsset.AddonName }) throw new InvalidDataException("Invalid release selection.");
+        var metadata = await Metadata(selected.Tag, selected.Name, token, selected.Prerelease).ConfigureAwait(false);
+        if (!SameSelection(metadata, selected)) throw new InvalidDataException("The selected release asset identity changed or has no verified digest.");
+        var bytes = await Read(metadata.Url, 100 * 1024 * 1024, token, true).ConfigureAwait(false);
+        if (bytes.LongLength != metadata.Size || metadata.Digest.Length != 0 &&
+            (!metadata.Digest.StartsWith("sha256:", StringComparison.Ordinal) || !EvidencePolicy.Id(bytes).Equals(metadata.Digest[7..], StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("The selected release asset identity changed or has no verified digest.");
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+        if (!StandaloneBinary.NativeX64(pe, dll: true)) throw new InvalidDataException("Invalid Windows Add-on binary.");
+        return (bytes, async next =>
+        {
+            if (await Metadata(selected.Tag, selected.Name, next, selected.Prerelease).ConfigureAwait(false) != metadata)
+                throw new InvalidDataException("The selected release asset identity changed or has no verified digest.");
+        });
+    }
+
+    internal Task<EvidenceObservation> BindAsync(string installedPath, string tag, string assetName, bool offline = false, CancellationToken token = default) =>
+        BindCore(installedPath, MfgReleaseAsset.KindOf(assetName) == MfgAssetKind.Standalone
+            ? StandaloneBinary.Read(installedPath) ?? throw new InvalidDataException("Not a native x64 Standalone DLL.")
+            : ArtifactIdentity.Read(installedPath), tag, assetName, offline, token);
+
+    internal async Task RevalidateStandaloneAsync(MfgReleaseAsset selected, ReleaseBinding binding, CancellationToken token)
+    {
+        var metadata = await Metadata(selected.Tag, selected.Name, token).ConfigureAwait(false);
+        var identity = await Resolve(selected.Tag, token).ConfigureAwait(false);
+        if (!SameSelection(metadata, selected) || metadata.ReleaseId != binding.ReleaseId || metadata.AssetId != binding.AssetId || metadata.Url != binding.AssetUrl ||
+            metadata.Size != binding.Artifact.Size || metadata.Digest != selected.Digest ||
+            identity.Commit != binding.Commit || identity.Tree != binding.Tree)
+            throw new InvalidDataException("The selected release asset identity changed or has no verified digest.");
+    }
+
+    private async Task<EvidenceObservation> BindCore(string? installedPath, ArtifactIdentity artifact, string tag, string assetName,
+        bool offline, CancellationToken token, AssetMetadata? downloadedMetadata = null, byte[]? downloadedBytes = null)
     {
         var callerToken=token;
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(token);budget.CancelAfter(TimeSpan.FromMinutes(3));token=budget.Token;
-        var artifact = ArtifactIdentity.Read(installedPath); var version = EvidencePolicy.StableVersion(artifact.Version);
+        var version = EvidencePolicy.StableVersion(artifact.Version);
+        var kind = MfgReleaseAsset.KindOf(assetName);
         EvidenceObservation cached;
-        try { cached = store.Find(version); }
+        try { cached = store.Find(version, kind); }
         catch (Exception e) when (e is IOException or System.Security.Cryptography.CryptographicException or JsonException) { cached = new(null, "CorruptCache", true); }
-        bool MatchesCache() => cached.Snapshot?.Binding.Artifact == artifact && cached.Snapshot.Binding.Tag == tag;
+        bool MatchesCache() => cached.Snapshot?.Binding.Artifact == artifact && cached.Snapshot.Binding.Tag == tag && cached.Snapshot.Binding.AssetName == assetName;
         if (offline) return MatchesCache() ? cached : new(null, "UnknownOfflineBinary", true);
         try {
-            var metadata = await Metadata(tag, assetName, token).ConfigureAwait(false);
+            var metadata = downloadedMetadata ?? await Metadata(tag, assetName, token).ConfigureAwait(false);
             if(cached.Snapshot?.Binding is {} prior && prior.Tag==tag &&
                 (prior.ReleaseId!=metadata.ReleaseId||prior.AssetId!=metadata.AssetId||prior.AssetName!=metadata.Name||prior.AssetUrl!=metadata.Url))
                 return new(null,"ReleaseIdentityChanged",false,cached.HistoricalIdentity);
             if (metadata.Size != artifact.Size) return new(null, "BinaryMismatch", false);
-            var bytes = await Read(metadata.Url, 100 * 1024 * 1024, token, true).ConfigureAwait(false);
+            var bytes = downloadedBytes ?? await Read(metadata.Url, 100 * 1024 * 1024, token, true).ConfigureAwait(false);
             if (bytes.LongLength != metadata.Size || !EvidencePolicy.Id(bytes).Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase)) return new(null, "BinaryMismatch", false);
             if (metadata.Digest.Length != 0 && (!metadata.Digest.StartsWith("sha256:", StringComparison.Ordinal)
                 || !metadata.Digest[7..].Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase))) throw new InvalidDataException("Official asset digest mismatch.");
@@ -110,17 +168,32 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
                     || node.GetProperty("size").GetInt64() > 512 * 1024 || !EvidencePolicy.Hash(sha, 40)
                     || !expected.TryAdd(path, sha) || expected.Count > MfgUpstreamSettingsAnalyzer.MaximumSourceFiles) throw new InvalidDataException("Invalid source tree member.");
             }
-            var zip = await Read("https://codeload.github.com/" + EvidencePolicy.Repository + "/zip/" + identity.Commit, 16 * 1024 * 1024, token).ConfigureAwait(false);
-            // The reader and expected-tree selection must use the same read-only provenance scope.
-            // This does not extend the settings approval grammar or any installation destination.
-            var source = MfgUpstreamSettingsClient.ReadArchive(zip, identity.Commit, expected, provenanceScope:true);
+            SourceBlobIdentity[]? sources = null;
+            foreach (var sourceKind in new[] { kind, kind == MfgAssetKind.Addon ? MfgAssetKind.Standalone : MfgAssetKind.Addon })
+            {
+                try
+                {
+                    var sourceSnapshot = store.Find(version, sourceKind).Snapshot;
+                    if (sourceSnapshot is not null && sourceSnapshot.Binding.Commit == identity.Commit && sourceSnapshot.Binding.Tree == identity.Tree &&
+                        sourceSnapshot.Sources.Length == expected.Count && sourceSnapshot.Sources.All(s => expected.TryGetValue(s.Path, out var blob) && blob == s.GitSha1))
+                    { sources = sourceSnapshot.Sources; break; }
+                }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or System.Security.Cryptography.CryptographicException or JsonException) { }
+            }
+            if (sources is null)
+            {
+                var zip = await Read("https://codeload.github.com/" + EvidencePolicy.Repository + "/zip/" + identity.Commit, 16 * 1024 * 1024, token).ConfigureAwait(false);
+                var source = MfgUpstreamSettingsClient.ReadArchive(zip, identity.Commit, expected, provenanceScope:true);
+                sources = source.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p =>
+                    new SourceBlobIdentity(p.Key, expected[p.Key], EvidencePolicy.Id(System.Text.Encoding.UTF8.GetBytes(p.Value)), p.Value)).ToArray();
+            }
             if (await Resolve(tag, token).ConfigureAwait(false) != identity || await Metadata(tag, assetName, token).ConfigureAwait(false) != metadata)
                 return new(null, "ReleaseChangedDuringVerification", false, cached.HistoricalIdentity);
-            if (ArtifactIdentity.Read(installedPath) != artifact) return new(null, "BinaryChangedDuringVerification", false);
+            if (installedPath is not null && (kind == MfgAssetKind.Standalone ? StandaloneBinary.Read(installedPath) : ArtifactIdentity.Read(installedPath)) != artifact)
+                return new(null, "BinaryChangedDuringVerification", false);
             var snapshot = new EvidenceSnapshot(1, new(EvidencePolicy.Repository, version, tag, metadata.ReleaseId, metadata.AssetId,
                 assetName, metadata.Url, artifact, identity.Commit, identity.Tree, ProvenanceState.OfficialReleaseBound,
-                BuildEvidenceState.Unknown, DateTimeOffset.UtcNow), source.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p =>
-                    new SourceBlobIdentity(p.Key, expected[p.Key], EvidencePolicy.Id(System.Text.Encoding.UTF8.GetBytes(p.Value)), p.Value)).ToArray());
+                BuildEvidenceState.Unknown, DateTimeOffset.UtcNow), sources);
             try { var id = store.Put(snapshot); return new(snapshot, "OfficialReleaseBoundNotBuildAttested", false, id); }
             catch (InvalidDataException) { return new(null, "ReleaseIdentityChanged", false, cached.HistoricalIdentity); }
         }

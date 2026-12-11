@@ -21,7 +21,7 @@ internal static class AdaptiveLegacyPlanBridge
     }
     internal static PlanInput WithIntelPackage(PlanInput input,VerifiedIntelRuntime package)=>input with {
         Packages=[new(EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(IntelRuntimeService.Assets)),"Official pinned Intel catalog",
-            IntelRuntimeService.Assets.Select(a=>new PlanPackageMember(a.Name,Path.Combine(package.DirectoryPath,a.Name),a.Sha256,a.Size,a.Version,a.Version.Length==0?"Notice":"x64",a.Version.Length==0)).ToImmutableArray())]};
+            IntelRuntimeService.Assets.Select(a=>new PlanPackageMember(a.Name,Path.GetFullPath(Path.Combine(package.DirectoryPath,a.Name)),a.Sha256,a.Size,a.Version,a.Version.Length==0?"Notice":"x64",a.Version.Length==0)).ToImmutableArray())]};
     internal static InstallationPlan Nvidia(PlanInput input,StreamlineComponentPlan legacy,IReadOnlyDictionary<string,(PlanOwnership State,string Evidence)>? owners=null,CancellationToken token=default)
     {
         if(input.Operation is not(AdaptivePreparationOperation.NvidiaExistingUpdate or AdaptivePreparationOperation.HostedInstall))throw new InvalidDataException("Wrong legacy route.");
@@ -32,6 +32,9 @@ internal static class AdaptiveLegacyPlanBridge
     {
         if(input.Operation!=AdaptivePreparationOperation.IntelRuntimeUpdate||!Same(RequireGame(input).Root,legacy.Root)||!Same(RequireGame(input).RuntimeExecutable,legacy.Executable))throw new InvalidDataException("Intel target differs.");
         input=input with {Inventory=input.Inventory! with {Game=RequireGame(input) with {SelectedApi=legacy.Integration==IntelIntegration.D3D12?ReShadeGraphicsApi.Direct3D12:ReShadeGraphicsApi.Vulkan}}};
+        if(legacy.StandaloneBinding is { } binding)
+            input=input with {WatchedHostPath=legacy.HostPath, Binding=binding, Addon=binding.Artifact,
+                Dimensions=input.Dimensions with {BinaryProvenance=ProvenanceState.OfficialReleaseBound}};
         return Rows(input with {Evidence=input.Evidence.Add(new("LegacyPreviewContext",EvidencePolicy.Id(Encoding.UTF8.GetBytes(legacy.ContextHash)),"IntelRuntime"))},legacy.Entries,true,owners,token);
     }
     private static InstallationPlan Rows(PlanInput input,IReadOnlyList<StreamlineComponentPlanEntry> rows,bool legacyReady,IReadOnlyDictionary<string,(PlanOwnership State,string Evidence)>? owners,CancellationToken token)

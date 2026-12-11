@@ -25,6 +25,7 @@ public partial class MainWindow
             string? addonVersion=null;
             string ReadAddonHash()
             {
+                if (StandalonePlan.FoundBeside(exe).Any()) throw new InvalidDataException("Standalone settings are read-only. ReShade.ini belongs to the separate ReShade host.");
                 RuntimeTargetPolicy.Validate(root,exe,parent,false);
                 if(hosted&&requested=="1")LegacyHostedApplicationScope.Validate(AddonTargetEvidence.Read(root,exe),contract);
                 StreamlineStagingEvidenceService.EnsureNoReparsePoints(root,addon);

@@ -62,31 +62,44 @@ public partial class MainWindow
     }
     private async void CheckUpstreamSettings_Click(object sender,RoutedEventArgs e)
     {
-        if(!CatalogChangesAllowed())return;
-        var version=mfgSettingsDocuments.FirstOrDefault()?.Snapshot.AddonVersion;
-        if(!MfgSettingsCapabilityCatalog.TryStableVersion(version,out _)){ShowThemeDialog("Official addon source",LocalizedPresentation.Language.Lookup("Load a confirmed addon version before checking upstream settings."));return;}
+        if(!HasCurrentExecutable() || !CatalogChangesAllowed())return;
+        var game=StandaloneGame();
+        const MfgAssetKind kind=MfgAssetKind.Addon;
         using var cancellation=new CancellationTokenSource(TimeSpan.FromSeconds(65));catalogCheckCancellation=cancellation;
-        mfgSettingsBusy=true;UpdateMfgSettingsButtons();SetMfgText(MfgSettingsStatusText,"Checking official addon release source on upstream GitHub…");
+        mfgSettingsBusy=true;BeginSettingsSourceAnalysis(kind);UpdateMfgSettingsButtons();
         var outcome="Upstream check failed. Existing settings were preserved.";
         var recognized=0;
         try{
-            using var client=new MfgUpstreamSettingsClient();var latest=await client.LatestStableAsync(cancellation.Token);
-            MfgSettingsCapabilityCatalog.TryStableVersion(version,out var installed);MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(latest,out var available);
-            var source=await client.FetchAsync(version!,cancellation.Token); // Bind analysis to the installed addon; latest notices are separate.
+            var identity=await Task.Run(()=>AddonTargetEvidence.Read(game.Root,game.RuntimeExecutable),cancellation.Token);
+            if(!identity.Exists)throw new InvalidDataException(StandaloneSettingsContract.Missing);
+            if(!MfgSettingsCapabilityCatalog.TryStableVersion(identity.Version,out _))
+                throw new InvalidDataException("Load a confirmed addon version before checking upstream settings.");
+            using var client=new MfgUpstreamSettingsClient();
+            var source=await client.FetchAsync(identity.Version,cancellation.Token);
             var analysis=await Task.Run(()=>MfgUpstreamSettingsAnalyzer.Analyze(source,cancellation.Token),cancellation.Token);cancellation.Token.ThrowIfCancellationRequested();
-            if(selectedGameRoot is {} evidenceRoot && selectedExe is {} evidenceExe)
-                await CaptureAdaptiveProvenanceAsync(evidenceRoot,evidenceExe,source,cancellation.Token);
+            await CaptureAdaptiveProvenanceAsync(game.Root,game.RuntimeExecutable,source,cancellation.Token);
+            var file=new FileInfo(AddonTargetEvidence.AddonPath(game.RuntimeExecutable));
+            _=file.LastWriteTimeUtc;
+            var provenance=await Task.Run(()=>{
+                if(!identity.IsCurrent())throw new InvalidDataException("Adaptive6.Stale");
+                var match=AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash,kind).Match?.Binding;
+                var binding=match is not null && match.Commit==source.Commit && match.Tag==source.Tag ? match : null;
+                var reason=StandalonePlan.FoundBeside(game.RuntimeExecutable).Any() ? StandaloneSettingsContract.Ambiguous :
+                    binding is null ? "The installed binary has no verified official release binding." : null;
+                return (Binding:binding,Reason:reason);
+            },cancellation.Token);
+            if(!HasCurrentExecutable() || StandaloneGame()!=game)return;
             var baseline=signedSettingsBaseline??MfgDynamicSettingsCatalog.BuiltIn;
             var alreadyApproved=MfgUpstreamSettingsPresentation.IsApproved(analysis,approvedUpstreamAnalysis);
             if(!alreadyApproved)
                 upstreamChanges=approvedUpstreamAnalysis is null?[]:MfgUpstreamSettingsAnalyzer.Compare(approvedUpstreamAnalysis,analysis);
-            upstreamAnalysis=analysis;UpdateUpstreamPresentation();
+            upstreamAnalysis=analysis;
+            PublishSettingsSource(kind,game,file,identity.Hash,analysis,provenance.Binding,block:provenance.Reason);
             var review=MfgUpstreamApprovalReview.Compare(analysis,baseline,approvedUpstreamSnapshot,approvedUpstreamAnalysis);
             var language=LocalizedPresentation.Language;
             outcome=MfgUpstreamSettingsPresentation.StatusKey(analysis,review.Count,alreadyApproved);
             recognized=analysis.ParsedCount;
-            if (alreadyApproved || !analysis.CanRequestApproval(review.Count)) {
-                ShowThemeDialog("Official addon source",MfgUpstreamSettingsPresentation.Summary(analysis,baseline,review.Count,alreadyApproved,language));
+            if (provenance.Reason is not null || alreadyApproved || !analysis.CanRequestApproval(review.Count)) {
                 return;
             }
             string Entries(string kind,string title){var items=review.Where(i=>i.Kind==kind).ToArray();return language.Lookup(title)+" "+items.Length+"\n"+string.Join("\n",items.Select(i=>"["+i.Finding.Section+"] "+i.Finding.Key));}
@@ -100,21 +113,18 @@ public partial class MainWindow
             cancellation.Token.ThrowIfCancellationRequested();cancellation.CancelAfter(Timeout.InfiniteTimeSpan); // The bounded retrieval is complete; let the owner review the evidence.
             if(!ShowThemeConfirmation("Approve official addon source",summary)){outcome="Source approval cancelled. Existing settings were preserved.";return;}
             cancellation.Token.ThrowIfCancellationRequested();
+            if(!HasCurrentExecutable() || StandaloneGame()!=game ||
+                !await Task.Run(()=>identity.IsCurrent()&&!StandalonePlan.FoundBeside(game.RuntimeExecutable).Any()))
+                throw new InvalidDataException("Adaptive6.Stale");
             // Cache approval only. Existing writer/transactions remain the sole authority for deliberate Save.
             var confirmed=source with { ApprovalContract=MfgUpstreamSettingsAnalyzer.LocalizedApprovalContract, ReviewHistory=upstreamChanges.ToArray() };
             outcome="Upstream check failed. Existing settings were preserved.";
             InvalidatePrelaunchPlans();upstreamSettingsStore.SaveVersionApproval(confirmed);approvedUpstreamSnapshot=confirmed;settingsCatalogError=null;ApplyUpstreamOverlay();
-            await LoadMfgSettingsAsync();
+            if(settingsAddon.IsChecked==true)await LoadMfgSettingsAsync();
             outcome="This release snapshot has already been approved.";
-        }catch(OperationCanceledException){outcome="Catalog check cancelled or timed out. Existing settings were preserved.";}
-        catch(Exception ex){outcome="Upstream check failed. Existing settings were preserved.";ShowThemeDialog("Official addon source",LocalizedPresentation.Language.Lookup("Upstream check failed. Existing settings were preserved.")+"\n"+MfgSettingsDisplay.Error(ex.Message,LocalizedPresentation.Language),true);}
+        }catch(OperationCanceledException){outcome="Catalog check cancelled or timed out. Existing settings were preserved.";if(HasCurrentExecutable()&&StandaloneGame()==game)ReportSettingsSourceFailure(kind,outcome);}
+        catch(Exception ex){outcome="Upstream check failed. Existing settings were preserved.";if(HasCurrentExecutable()&&StandaloneGame()==game)ReportSettingsSourceFailure(kind,PrelaunchPresentation.Error(ex,LocalizedPresentation.Language),false);}
         finally{catalogCheckCancellation=null;mfgSettingsBusy=false;UpdateMfgSettingsButtons();SetMfgText(MfgSettingsStatusText,outcome,recognized);}
-    }
-    private void UpdateUpstreamPresentation()
-    {
-        UpstreamSettingsDetails.Text=MfgUpstreamSettingsPresentation.Render(upstreamAnalysis,signedSettingsBaseline??MfgDynamicSettingsCatalog.BuiltIn,approvedUpstreamSnapshot,upstreamChanges,LocalizedPresentation.Language,approvedUpstreamAnalysis);
-        if(upstreamAnalysis?.Findings.Any(f=>f.IsContextual)==true)UpstreamSettingsDetails.Text+="\n\n"+LocalizedPresentation.Language.Lookup("Adaptive6.Contextual");
-        LocalizedPresentation.SetPreserveOriginal(UpstreamSettingsDetails,true);
     }
     private async void ImportSettingsCatalog_Click(object sender, RoutedEventArgs e)
     {
@@ -151,12 +161,13 @@ public partial class MainWindow
     private void UpdateSettingsCatalogPresentation()
     {
         var language = LocalizedPresentation.Language;
-        CheckSettingsCatalogButton.IsEnabled=!AnyFileOperationBusy;ImportSettingsCatalogButton.IsEnabled=!AnyFileOperationBusy;CheckUpstreamSettingsButton.IsEnabled=!AnyFileOperationBusy;
+        CheckSettingsCatalogButton.IsEnabled=!AnyFileOperationBusy;ImportSettingsCatalogButton.IsEnabled=!AnyFileOperationBusy;
+        CheckUpstreamSettingsButton.IsEnabled=AnalyzeStandaloneButton.IsEnabled=!AnyFileOperationBusy&&HasCurrentExecutable();
         CancelSettingsCatalogCheckButton.Visibility=catalogCheckCancellation is null?Visibility.Collapsed:Visibility.Visible;
         SettingsCatalogStatus.Text = settingsCatalogError is null ? language.Lookup("Signed RenoDX catalog (fallback)") + " · " + mfgUnlockSettings.Catalog.Revision + " · " + mfgUnlockSettings.Catalog.Identity
             : language.Lookup("Catalog rejected. Existing settings and catalog were preserved.") + "\n" + MfgSettingsDisplay.Error(settingsCatalogError,language);
         LocalizedPresentation.SetPreserveOriginal(SettingsCatalogStatus, true);
-        var unknown = mfgSettingsDocuments.SelectMany(d => d.Snapshot.UnknownSettings.Select(s => d.Service.ConfigFileName + " · [" + s.Section + "] " + s.Key + "=" + s.RawValue)).ToArray();
+        var unknown = mfgSettingsDocuments.SelectMany(d => d.Snapshot.UnknownSettings.Select(s => Path.GetFileName(d.Snapshot.ConfigPath) + " · [" + s.Section + "] " + s.Key + "=" + s.RawValue)).ToArray();
         UnknownSettingsText.Text = unknown.Length == 0 ? language.Lookup("No unknown settings found.") : string.Join("\n", unknown);
         LocalizedPresentation.SetPreserveOriginal(UnknownSettingsText, true);
         foreach (var row in mfgSettingRows.Concat(xeMfgSettingRows)) row.RefreshLanguage();
@@ -175,6 +186,7 @@ public partial class MainWindow
         if(GenerationModePanel.Children.Count>0&&GenerationModePanel.Children[0] is System.Windows.Controls.WrapPanel panel){
             var allowed=xeMfgSettingRows.Where(r=>MfgSettingsLayout.IsMethodKey(r.Definition.Key)).ToArray();
             foreach(var button in panel.Children.OfType<System.Windows.Controls.Button>())button.IsEnabled=allowed.Length==2&&allowed.All(r=>r.CanEdit)&&!AnyFileOperationBusy;
+            UpdateGenerationAvailability();
         }
     }
 }

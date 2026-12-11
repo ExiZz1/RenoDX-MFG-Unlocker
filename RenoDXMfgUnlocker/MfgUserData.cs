@@ -10,7 +10,12 @@ internal sealed record MfgProfileValue(string File, string Section, string Key, 
     internal string Caption => File + " · [" + Section + "] " + Key;
 }
 
-internal sealed record MfgUserProfile(int Schema, string Name, MfgProfileValue[] Values);
+internal sealed record MfgUserProfile(int Schema, string Name, MfgProfileValue[] Values)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Host { get; init; }
+    internal bool AppliesTo(bool standalone) => standalone ? Host == "Standalone" : Host is null;
+}
 internal sealed record MfgHistoryChange(string Setting, string Before, string After);
 internal sealed record MfgHistoryEntry(string Game, string Target, string Transaction, DateTimeOffset SavedUtc, MfgHistoryChange[] Changes);
 
@@ -53,7 +58,8 @@ internal static class MfgUserData
 
     internal static MfgUserProfile Validate(MfgUserProfile profile)
     {
-        if (profile is null || profile.Schema != 1 || !IsProfileNameValid(profile.Name) || profile.Values is not { Length: > 0 and <= 256 } ||
+        if (profile is null || profile.Schema != 1 || profile.Host is not (null or "Standalone") ||
+            !IsProfileNameValid(profile.Name) || profile.Values is not { Length: > 0 and <= 256 } ||
             profile.Values.Any(v => v is null || v.File is not ("ReShade.ini" or "MFGAdaUnlock.ini") ||
                 !Identifier(v.Section) || !Identifier(v.Key) || v.Value is not { Length: > 0 and <= 128 } || v.Value.Any(char.IsControl)) ||
             profile.Values.Select(v => v.Identity).Distinct(StringComparer.OrdinalIgnoreCase).Count() != profile.Values.Length)

@@ -48,24 +48,26 @@ internal sealed partial class AdaptiveEvidenceStore(string root)
         if (!EvidencePolicy.Id(clear).Equals(id, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Evidence address does not match its content.");
         var value = Decode<EvidenceSnapshot>(clear); EvidencePolicy.Validate(value); return value;
     }
-    private Pointer? ReadPointer(string version)
+    private static string VersionFolder(MfgAssetKind kind) => kind == MfgAssetKind.Standalone ? "standalone-versions" : "versions";
+    private Pointer? ReadPointer(string version, MfgAssetKind kind = MfgAssetKind.Addon)
     {
         version = EvidencePolicy.StableVersion(version);
-        var path = PathFor("versions", version + ".dat"); if (!File.Exists(path)) return null;
+        var path = PathFor(VersionFolder(kind), version + ".dat"); if (!File.Exists(path)) return null;
         var p = Decode<Pointer>(ReadProtected(path, 65536));
         if (p.Schema != 1 || p.Version != version || p.Identities is not { Length: > 0 and <= 16 }
             || p.Identities.Any(id => !EvidencePolicy.Hash(id)) || p.Identities.Distinct(StringComparer.Ordinal).Count() != p.Identities.Length)
             throw new InvalidDataException("Invalid evidence pointer.");
         return p;
     }
-    internal EvidenceObservation Find(string version)
+    internal EvidenceObservation Find(string version, MfgAssetKind kind = MfgAssetKind.Addon)
     {
-        var pointer = ReadPointer(version); if (pointer is null) return new(null, "Unknown", true);
+        var pointer = ReadPointer(version, kind); if (pointer is null) return new(null, "Unknown", true);
         foreach (var id in pointer.Identities)
         {
             try {
                 var snapshot = Load(id);
-                if (snapshot.Binding.Version != pointer.Version) throw new InvalidDataException("Evidence version mismatch.");
+                if (snapshot.Binding.Version != pointer.Version || MfgReleaseAsset.KindOf(snapshot.Binding.AssetName) != kind)
+                    throw new InvalidDataException("Evidence version or artifact kind mismatch.");
                 return new(snapshot, id == pointer.Identities[0] ? "CachedVerifiedObservation" : "PreviousVerifiedObservation", true, id);
             } catch (Exception e) when (e is IOException or InvalidDataException or CryptographicException or JsonException or ArgumentException) { }
         }
@@ -74,6 +76,7 @@ internal sealed partial class AdaptiveEvidenceStore(string root)
     internal string Put(EvidenceSnapshot snapshot)
     {
         EvidencePolicy.Validate(snapshot);
+        var kind = MfgReleaseAsset.KindOf(snapshot.Binding.AssetName);
         using var lease = Lease();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, EvidencePolicy.Json); var id = EvidencePolicy.Id(bytes);
         var path = ObjectPath(id);
@@ -86,21 +89,21 @@ internal sealed partial class AdaptiveEvidenceStore(string root)
             }
         } else WriteProtected(path, bytes, false);
         Pointer? previous;
-        try { previous = ReadPointer(snapshot.Binding.Version); }
+        try { previous = ReadPointer(snapshot.Binding.Version, kind); }
         catch (Exception e) when (e is IOException or InvalidDataException or CryptographicException or JsonException) {
             // A new fully verified observation may reconstruct a damaged pointer. Immutable objects survive.
-            var pointer=PathFor("versions",snapshot.Binding.Version+".dat");
+            var pointer=PathFor(VersionFolder(kind),snapshot.Binding.Version+".dat");
             var quarantine=pointer+".corrupt";EvidencePolicy.SafePath(quarantine);
             if(File.Exists(pointer))File.Move(pointer,quarantine,true);
             previous=null;
         }
         if (previous is not null) {
-            var old = Find(snapshot.Binding.Version).Snapshot;
+            var old = Find(snapshot.Binding.Version, kind).Snapshot;
             if (old is not null && !SameReleaseIdentity(old.Binding, snapshot.Binding))
                 throw new InvalidDataException("Release asset or tag identity changed; previous evidence was retained. New observation requires separate review.");
         }
         var ids = new[] { id }.Concat(previous?.Identities ?? []).Distinct(StringComparer.Ordinal).Take(16).ToArray();
-        WriteProtected(PathFor("versions", snapshot.Binding.Version + ".dat"), JsonSerializer.SerializeToUtf8Bytes(new Pointer(1, snapshot.Binding.Version, ids)), true);
+        WriteProtected(PathFor(VersionFolder(kind), snapshot.Binding.Version + ".dat"), JsonSerializer.SerializeToUtf8Bytes(new Pointer(1, snapshot.Binding.Version, ids)), true);
         return id;
     }
     internal static bool SameReleaseIdentity(ReleaseBinding a, ReleaseBinding b) => a.Repository == b.Repository && a.Tag == b.Tag

@@ -56,7 +56,7 @@ public partial class MainWindow
             Text(language.Format("Saved method: {0}",language.Lookup(info.SavedMethod)));
             Text(language.Lookup(info.Pending?"Unsaved configuration change":info.DefaultsInUse?"Addon defaults in use; no generation-method change is pending.":"Matches saved configuration; no generation-method change is pending."));
             Text(language.Lookup(info.Description));
-            if(MfgSettingsCapabilityCatalog.UsesXeMfgDlssGName(snapshot?.AddonVersion))
+            if(settingsStandalone.IsChecked != true && MfgSettingsCapabilityCatalog.UsesXeMfgDlssGName(snapshot?.AddonVersion))
                 Text(language.Lookup("Add Frame Generation is configured in the DLL setup wizard. Check the game-owned or hosted requirements there."));
             Text(language.Lookup("Saving updates configuration only. Restart the game. No DLLs are installed and no runtime activity is verified."));
             if(PendingNvidiaEditsBlockedByXmx())Text(language.Lookup(PendingXmxConflict));
@@ -74,7 +74,19 @@ public partial class MainWindow
 
         }
         card.Child=body;
-        var warning=(TextBlock)GenerationModePanel.Children[2];warning.Text=info?.ContextWarning is {} message?language.Lookup(message):"";warning.Visibility=info?.ContextWarning is null?Visibility.Collapsed:Visibility.Visible;LocalizedPresentation.SetPreserveOriginal(warning,true);
+        UpdateGenerationAvailability();
+    }
+
+    private void UpdateGenerationAvailability()
+    {
+        if (GenerationModePanel.Children.Count < 3) return;
+        var language = LocalizedPresentation.Language;
+        var info = ((Border)GenerationModePanel.Children[1]).Tag as GenerationMethodPresentation;
+        var warning=(TextBlock)GenerationModePanel.Children[2];
+        var blocked = xeMfgSettingRows.FirstOrDefault(r => MfgSettingsLayout.IsMethodKey(r.Definition.Key) && !r.CanEdit)?.UnavailableMessage;
+        warning.Text = !string.IsNullOrEmpty(blocked) ? blocked : info?.ContextWarning is { } message ? language.Lookup(message) : "";
+        warning.Visibility = warning.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        LocalizedPresentation.SetPreserveOriginal(warning,true);
     }
     private const string PendingXmxConflict="Pending NVIDIA generator changes are preserved but cannot be saved with selected XMX. Switch back to NVIDIA DLSS-G to save them, or use Discard changes.";
     private bool PendingNvidiaEditsBlockedByXmx()=>xeMfgSettingRows.Any(r=>r.Definition.Key=="Selected"&&r.ProposedValue=="DLSSG")&&xeMfgSettingRows.Any(r=>r.Definition.Key=="XmxGenerator"&&r.ProposedValue=="1")

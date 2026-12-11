@@ -17,7 +17,7 @@ internal static class PrivateRc1Checks
 
     private static void SourceStatus()
     {
-        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Root, "independent-1.12.1/source.case.json")));
+        using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(HistoricalFixtures.Root, "independent-1.12.1/source.case.json")));
         var snapshot = new UpstreamSourceSnapshot(doc.RootElement.GetProperty("tag").GetString()!,
             doc.RootElement.GetProperty("commit").GetString()!,
             doc.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p => p.Name, p => p.Value.GetString()!));
@@ -49,9 +49,10 @@ internal static class PrivateRc1Checks
             language.SetCulture(culture, false);
             Check(language.GetCatalog(culture).ContainsKey(key), "Missing status localization: " + culture);
             var status = language.Format(key, analysis.ParsedCount);
-            Check(status.Contains("73", StringComparison.Ordinal) && !status.Contains("{0}", StringComparison.Ordinal),
-                "Status has no real declaration count: " + culture);
-            Check(MfgUpstreamSettingsPresentation.Summary(analysis, baseline, 0, false, language).StartsWith(status + "\n", StringComparison.Ordinal) &&
+            var summary = MfgUpstreamSettingsPresentation.Summary(analysis, baseline, 0, false, language);
+            Check(summary.Contains("73", StringComparison.Ordinal) && !summary.Contains("{0}", StringComparison.Ordinal),
+                "Summary has no real declaration count: " + culture);
+            Check(summary.StartsWith(status + "\n", StringComparison.Ordinal) &&
                 MfgUpstreamSettingsPresentation.Render(analysis, baseline, null, [], language).Contains(status, StringComparison.Ordinal),
                 "Status, dialog and detail rendering disagree: " + culture);
         }

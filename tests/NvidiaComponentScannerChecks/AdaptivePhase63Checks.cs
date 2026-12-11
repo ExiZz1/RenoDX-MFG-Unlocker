@@ -9,7 +9,7 @@ internal static class AdaptivePhase63Checks
     private const string Prefix="src/addons/mfgunlock/";
     private static readonly List<object> Results=[];
     private static readonly JsonSerializerOptions Json=new(){WriteIndented=true,Converters={new JsonStringEnumConverter()}};
-    private static string Root=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static string Root=>HistoricalFixtures.Root;
     private static Dictionary<string,string> Source(string tag="1.12.0"){
         var path=Path.Combine(Root,tag=="1.12.0"?"independent-1.12.0/holdout-source.case.json":tag=="1.11.0"?"phase3c/holdout-source.case.json":"phase3/training/1.10.1.case.json");
         if(!File.Exists(path))throw new SkipCheckException("Pinned source regression input absent");using var json=JsonDocument.Parse(File.ReadAllBytes(path));return json.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!);

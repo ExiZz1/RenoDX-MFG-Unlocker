@@ -11,7 +11,7 @@ internal static class AdaptivePhase62Checks
     private static readonly List<object> Records=[];
     private static readonly Dictionary<string,Dictionary<string,string>> Inputs=[];
     private const string Prefix="src/addons/mfgunlock/";
-    private static string Root=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static string Root=>HistoricalFixtures.Root;
     private static void Save(object row){Records.Add(row);if(Environment.GetEnvironmentVariable("RENODX_PHASE62_RESULTS") is {} path)File.WriteAllText(path,JsonSerializer.Serialize(Records,Json));}
     private static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
     private static Dictionary<string,string> Source(string tag){if(Inputs.TryGetValue(tag,out var old))return new(old);var file=Path.Combine(Root,tag=="1.12.0"?"independent-1.12.0/holdout-source.case.json":tag=="1.11.0"?"phase3c/holdout-source.case.json":"phase3/training/1.10.1.case.json");if(!File.Exists(file))throw new SkipCheckException("Pinned official source input unavailable");using var d=JsonDocument.Parse(File.ReadAllBytes(file));return new(Inputs[tag]=d.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!));}

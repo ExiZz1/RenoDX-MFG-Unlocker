@@ -16,9 +16,36 @@ internal static class PrivateRc2Checks
         yield return ("private rc2 component summary separates disk findings versions and package evidence", Components);
         yield return ("private rc2 release tag display handles aliases without broadening source and Hosted gates", Releases);
         yield return ("private rc2 feedback uses official browser links and an empty localized issue template", Feedback);
+        yield return ("v170 RC offline guide routes through shell history and has eight localizations", Guide);
     }
 
     private sealed record Place(string Page, string? Root = null, int Scroll = 0);
+
+    private static void Guide()
+    {
+        var xaml = XDocument.Load(Path.Combine(Source, "MainWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        XElement Named(string name) => xaml.Descendants().Single(e => (string?)e.Attribute(x + "Name") == name);
+        var guide = Named("GuidePage");
+        var navigation = Named("ShellGuideButton");
+        Check(guide.Name.LocalName == "ScrollViewer" && !guide.Descendants().Any(e => e.Name.LocalName.Contains("WebView") || e.Name.LocalName == "WebBrowser"),
+            "The guide is not an offline scrollable page");
+        Check((string?)navigation.ElementsAfterSelf().First().Attribute(x + "Name") == "ShellCommunityButton" &&
+            xaml.Descendants().Count(e => (string?)e.Attribute("Click") == "HomeHelp_Click") == 2, "Guide entry points diverged");
+        var main = File.ReadAllText(Path.Combine(Source, "MainWindow.xaml.cs"));
+        var shell = File.ReadAllText(Path.Combine(Source, "MainWindow.Shell.cs"));
+        Check(main.Contains("HomeHelp_Click(object sender, RoutedEventArgs e) => SetPage(AppPage.Guide)") &&
+            main.Contains("AppPage.Guide => GuidePage") && shell.Contains("AppPage.Guide => ShellGuideButton"), "Guide bypassed shell navigation");
+        Check(main.Contains("https://github.com/mavismmg/MFGAdaUnlock-RenoDx/blob/main/docs/add-frame-generation.md") &&
+            guide.Descendants().Any(e => (string?)e.Attribute("Click") == "SourceRepository_Click"), "Missing official references");
+        var localizer = new UiLocalization();
+        foreach (var culture in UiLocalization.Cultures)
+            foreach (var entry in guide.Descendants().Attributes().Where(a => a.Name.LocalName is "Text" or "Content"))
+                Check(localizer.GetCatalog(culture).ContainsKey(entry.Value), "Unlocalized guide entry: " + culture + " / " + entry.Value);
+        var history = new PageHistory<Place>((a, b) => a.Page == b.Page);
+        history.Visit(new("Home")); history.Visit(new("Guide"));
+        Check(history.Move(-1, _ => true, p => p.Page == "Home") && history.Move(1, _ => true, p => p.Page == "Guide"), "Guide history did not round-trip");
+    }
 
     private static void Navigation()
     {

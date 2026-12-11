@@ -6,6 +6,7 @@ namespace RenoDXMfgUnlocker;
 
 internal sealed record AddonTargetEvidence(string Root,string Executable,bool Exists,string Version,string Hash)
 {
+    internal string? StandalonePath { get; init; }
     internal static string AddonPath(string executable) =>
         Path.Combine(Path.GetDirectoryName(executable)!,HostedStreamlineInstaller.AddonName);
 
@@ -36,7 +37,7 @@ internal sealed record AddonTargetEvidence(string Root,string Executable,bool Ex
     internal bool IsCurrent()
     {
         try {
-            var path=AddonPath(Executable);
+            var path=StandalonePath ?? AddonPath(Executable);
             if(!File.Exists(Executable))return false;
             StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(Executable)!,Executable);
             StreamlineStagingEvidenceService.EnsureNoReparsePoints(Root,path);

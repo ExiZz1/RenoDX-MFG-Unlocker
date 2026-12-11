@@ -99,13 +99,16 @@ public partial class MainWindow : Window
         InitializeUpstreamReleaseNotice();
         StateChanged += (_, _) => RefreshWindowCommandLanguage();
         streamlineLocalArchiveValidator = new StreamlineLocalArchiveValidator(streamlineDownloads.DownloadsDirectory);
-        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.6.0";
+        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.7.0";
         AppVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         AboutVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         ApplicationReleaseStatus.Apply(HomeReleaseBadge,HomeReleaseStatusText,appVersion);
         GamesCombo.ItemsSource = games;
         GamesCombo.DisplayMemberPath = "Name";
         ReleasesList.ItemsSource = visibleReleases;
+        HomeProxySlot.ItemsSource = StandalonePlan.Slots;
+        HomeProxySlot.Style = GamesCombo.Style;
+        HomeProxySlot.SelectedIndex = 0;
         StreamlineAssetsList.ItemsSource = streamlineAssets;
         MfgSettingsItemsControl.ItemsSource = mfgSettingRows;
         XeMfgSettingsItemsControl.ItemsSource = xeMfgSettingRows;
@@ -213,6 +216,8 @@ public partial class MainWindow : Window
 
     private async Task LoadReleasesAsync()
     {
+        if (releasesLoading || AnyFileOperationBusy) return;
+        releasesLoading = true;
         SetBusy(true, "Loading published releases…");
         try
         {
@@ -226,21 +231,20 @@ public partial class MainWindow : Window
                 var items = json.RootElement.EnumerateArray().ToArray();
                 foreach (var item in items)
                 {
-                    if (item.GetProperty("draft").GetBoolean()) continue;
-                    var assets = item.GetProperty("assets").EnumerateArray()
-                        .Where(a => string.Equals(a.GetProperty("name").GetString(), "renodx-mfgunlock.addon64", StringComparison.OrdinalIgnoreCase))
-                        .ToArray();
+                    var assets = MfgReleaseAsset.Classify(item).ToArray();
                     if (assets.Length == 0) continue;
                     var tag = item.GetProperty("tag_name").GetString() ?? "release";
                     var title = item.GetProperty("name").GetString();
                     var date = item.GetProperty("published_at").GetDateTimeOffset();
-                    var asset = assets.OrderBy(a => a.GetProperty("name").GetString()?.Contains("api18", StringComparison.OrdinalIgnoreCase) == true ? 0 : 1).First();
                     var notes = item.TryGetProperty("body", out var bodyElement) && bodyElement.ValueKind == JsonValueKind.String ? bodyElement.GetString() : null;
-                    var release = new Release(title is { Length: > 0 } ? title : tag, tag, $"Published {date:yyyy-MM-dd}  ·  {asset.GetProperty("name").GetString()}", asset.GetProperty("browser_download_url").GetString()!, asset.GetProperty("name").GetString()!, date.ToString("yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture), notes, item.TryGetProperty("html_url", out var htmlUrl) ? htmlUrl.GetString() : null, item.TryGetProperty("url", out var apiUrl) ? apiUrl.GetString() : null);
-                    found.Add(release);
-                    if (!item.GetProperty("prerelease").GetBoolean() && MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(tag, out var candidate) &&
-                        string.Equals(release.Url, $"https://github.com/{Repo}/releases/download/{tag}/{release.AssetName}", StringComparison.Ordinal) &&
-                        (latestAddon is null || candidate > latestAddon)) latestAddon = candidate;
+                    foreach (var asset in assets)
+                    {
+                        found.Add(new Release(title is { Length: > 0 } ? title : tag, tag, $"Published {date:yyyy-MM-dd}  ·  {asset.Name}", asset.Url, asset.Name,
+                            date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), notes,
+                            item.GetProperty("html_url").GetString(), item.TryGetProperty("url", out var apiUrl) ? apiUrl.GetString() : null, asset));
+                        if (asset.Kind == MfgAssetKind.Addon && !asset.Prerelease && MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(tag, out var candidate) &&
+                            (latestAddon is null || candidate > latestAddon)) latestAddon = candidate;
+                    }
                     if (notes is not null) releaseNotesCache[tag] = notes;
                 }
                 if (items.Length < 100) break;
@@ -249,7 +253,7 @@ public partial class MainWindow : Window
             latestLibraryAddonUtc = DateTimeOffset.UtcNow;
             allReleases.Clear(); foreach (var release in found) allReleases.Add(release);
             FilterReleases();
-            ReleaseSubhead.Text = $"Published addon builds from {Repo}";
+            RenderStandaloneControls();
             SetStatus($"Loaded {allReleases.Count} published releases");
             Log($"Loaded {allReleases.Count} published release assets from GitHub.");
         }
@@ -259,14 +263,22 @@ public partial class MainWindow : Window
             Log("Release loading failed: " + ex.Message);
             ShowThemeDialog("Release loading failed", "Could not load releases from GitHub. Check your connection and try Refresh.\n\n" + ex.Message, isError: true);
         }
-        finally { SetBusy(false, null); }
+        finally { releasesLoading = false; SetBusy(false, null); }
     }
 
     private void FilterReleases()
     {
-        visibleReleases.Clear();
-        var query = SearchBox.Text?.Trim() ?? "";
-        foreach (var release in allReleases.Where(r => query.Length == 0 || r.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || r.Tag.Contains(query, StringComparison.OrdinalIgnoreCase))) visibleReleases.Add(release);
+        if (ReleasesList is null || SearchBox is null) return;
+        changingHomeReleaseView = true;
+        try
+        {
+            visibleReleases.Clear();
+            HomeReleaseView.Query = SearchBox.Text?.Trim() ?? "";
+            foreach (var release in allReleases.Where(r => HomeReleaseView.Includes(r.Asset, r.Name)))
+                visibleReleases.Add(release);
+            ReleasesList.SelectedItem = visibleReleases.FirstOrDefault(r => r.Asset.AssetId == HomeReleaseView.SelectedAssetIdentity);
+        }
+        finally { changingHomeReleaseView = false; }
         ReleaseCount.Text = $"{visibleReleases.Count} BUILDS";
         LocalizedPresentation.RefreshGeneratedItems(ReleasesList);
     }
@@ -325,6 +337,7 @@ public partial class MainWindow : Window
         ExePathBox.Text = "";
         InstallLocationText.Text = "Select an executable to preview the destination";
         UpdateInstallButtonAvailability();
+        RefreshStandaloneObservation();
     }
 
     private bool IsExeForCurrentGame(string path)
@@ -343,7 +356,9 @@ public partial class MainWindow : Window
     private void UpdateInstallButtonAvailability()
     {
         if (InstallButton is not null && ReleasesList is not null)
-            InstallButton.IsEnabled = ReleasesList.SelectedItem is not null && HasCurrentExecutable();
+            InstallButton.IsEnabled = !AnyFileOperationBusy && ReleasesList.SelectedItem is Release selected && HasCurrentExecutable()
+                && (selected.Asset.Kind == MfgAssetKind.Addon || !selected.Asset.Prerelease && ReShadeApi == ReShadeGraphicsApi.Direct3D12 &&
+                    selected.Asset.Digest.StartsWith("sha256:", StringComparison.Ordinal) && EvidencePolicy.Hash(selected.Asset.Digest[7..]));
     }
     private static List<string> FindExecutables(string folder) => ExecutableCandidatePolicy.Discover(folder).ToList();
 
@@ -410,6 +425,7 @@ public partial class MainWindow : Window
         SetStatus("Game executable selected · ready to install");
         Log("Target executable: " + fullPath);
         UpdateInstallButtonAvailability();
+        RefreshStandaloneObservation();
         UpdateNvidiaComponentContext();
     }
 
@@ -448,6 +464,7 @@ public partial class MainWindow : Window
         PreferencesPage.Visibility = page == AppPage.Preferences ? Visibility.Visible : Visibility.Collapsed;
         GameLibraryPage.Visibility = page == AppPage.Library ? Visibility.Visible : Visibility.Collapsed;
         CommunityPage.Visibility = page == AppPage.Community ? Visibility.Visible : Visibility.Collapsed;
+        GuidePage.Visibility = page == AppPage.Guide ? Visibility.Visible : Visibility.Collapsed;
         DllInstallationPage.Visibility=page==AppPage.DllInstallation?Visibility.Visible:Visibility.Collapsed;
         AdvancedRuntimePage.Visibility=page==AppPage.AdvancedRuntime?Visibility.Visible:Visibility.Collapsed;
         HomePage.Visibility = page == AppPage.Home ? Visibility.Visible : Visibility.Collapsed;
@@ -466,6 +483,7 @@ public partial class MainWindow : Window
             AppPage.AdvancedRuntime => AdvancedRuntimePage,
             AppPage.ReShade => ReShadeView,
             AppPage.Community => CommunityPage,
+            AppPage.Guide => GuidePage,
             AppPage.Diagnostics => DiagnosticsPage,
             AppPage.Recovery => RecoveryPage,
             AppPage.Preferences => PreferencesPage,
@@ -1005,6 +1023,7 @@ public partial class MainWindow : Window
         LoadSettingsCatalog();
         RememberSettingsExpansion();
         mfgSettingsSnapshot=null;mfgSettingsExePath=null;mfgSettingsAddonHash=null;mfgSettingsDocuments.Clear();mfgSettingRows.Clear();xeMfgSettingRows.Clear();GenerationModePanel.Children.Clear();
+        SetMfgText(MfgWritableCountText, l => l.Format("Settings writable in this view: {0}", 0));
         MfgSettingsSaveButton.IsEnabled=false;MfgSettingsDiscardButton.IsEnabled=false;
         UpdateSettingsCatalogPresentation();
         UpdateMfgSearchPresentation();
@@ -1013,6 +1032,7 @@ public partial class MainWindow : Window
         var exe=selectedExe!;var root=selectedGameRoot;var addonPath=Path.Combine(Path.GetDirectoryName(exe)!,"renodx-mfgunlock.addon64");
         SetMfgText(MfgSettingsGameText,"Saved configuration for: {0}",exe);SetMfgText(MfgSettingsConfigText,"Checking installed addon and ReShade.ini…");
         try{
+            if (await LoadForSettingsHostAsync(root, exe, revision)) return;
             var identity=await Task.Run(()=>AddonTargetEvidence.Read(root,exe));
             if(revision!=mfgLoadRevision||!SamePath(exe,selectedExe)||!SamePath(root,selectedGameRoot))return;
             if(identity.Version.Length>0) {
@@ -1062,9 +1082,22 @@ public partial class MainWindow : Window
         UpdateMfgCategoryPresentation();
         bool Dirty(MfgSettingsDocument doc)=>doc.Snapshot.IsSupportedAddonVersion&&doc.Rows.Any(row=>row.HasPendingValue);
         var safeContext=mfgSettingsDocuments.Count>0&&mfgSettingsSnapshot?.IsSupportedAddonVersion==true&&mfgSettingsExePath==selectedExe&&HasCurrentExecutable()&&!AnyFileOperationBusy&&!IsSelectedGameProcessRunning(mfgSettingsExePath!,out _);
-        var supported=safeContext&&mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).All(d=>d.Snapshot.Settings.All(s=>s.IsValid)&&d.Rows.All(r=>r.ProposedValue is not null&&r.InputValid));
+        var supported=safeContext&&mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).All(d=>!d.Service.HasInvalidSettings(d.Snapshot)
+            &&d.Rows.Where(r=>!d.Service.IsStandaloneWriter||r.HasPendingValue).All(r=>r.ProposedValue is not null&&r.InputValid));
         SetMfgText(MfgRestartStatusText,mfgSettingsDocuments.Any(Dirty)?"Unsaved changes":"Changes apply after restarting the game.");
         var xmxConflict=PendingNvidiaEditsBlockedByXmx();
+        var writable = supported && !xmxConflict
+            ? mfgSettingsDocuments.Where(d => d.Snapshot.IsSupportedAddonVersion).Sum(d => d.Rows.Count(row => row.CanEdit &&
+                (!d.Service.IsStandaloneWriter || !MfgSettingsLayout.IsMethodKey(row.Definition.Key))) +
+                (d.Service.IsStandaloneWriter && d.Rows.Count(r => MfgSettingsLayout.IsMethodKey(r.Definition.Key) && r.CanEdit) == 2 ? 1 : 0))
+            : 0;
+        SetMfgText(MfgWritableCountText, l => l.Format("Settings writable in this view: {0}", writable));
+        var target = HasCurrentExecutable() ? Path.GetDirectoryName(selectedExe!) : null;
+        MfgTargetIniText.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
+        if (target is not null)
+            SetMfgText(MfgTargetIniText, l => l.Lookup("Configuration target") + " · " +
+                (settingsStandalone.IsChecked == true ? "" : Path.Combine(target, "ReShade.ini") + "\n") +
+                Path.Combine(target, "MFGAdaUnlock.ini"));
         MfgSettingsSaveButton.IsEnabled=supported&&!xmxConflict&&mfgSettingsDocuments.Any(Dirty);RenderPrelaunchSummary();MfgSettingsDiscardButton.IsEnabled=safeContext&&mfgSettingsDocuments.Any(Dirty);
         MfgSettingsSaveButton.ToolTip=LocalizedPresentation.Language.Lookup(xmxConflict?PendingXmxConflict:"Only settings for the confirmed installed addon version can be changed.");ToolTipService.SetShowOnDisabled(MfgSettingsSaveButton,true);
         if(xmxConflict)SetMfgText(MfgSettingsStatusText,PendingXmxConflict);
@@ -1072,40 +1105,12 @@ public partial class MainWindow : Window
         MfgSettingsItemsControl.IsEnabled=!mfgSettingsBusy;XeMfgSettingsItemsControl.IsEnabled=!mfgSettingsBusy;
     }
 
-    private static bool IsSelectedGameProcessRunning(string exePath, out string message)
-    {
-        var processName = Path.GetFileNameWithoutExtension(exePath);
-        try
-        {
-            foreach (var process in Process.GetProcessesByName(processName))
-            {
-                using (process)
-                {
-                    try
-                    {
-                        var runningPath = process.MainModule?.FileName;
-                        if (runningPath is null || Path.GetFullPath(runningPath).Equals(Path.GetFullPath(exePath), StringComparison.OrdinalIgnoreCase))
-                        {
-                            message = "The selected game appears to be running.";
-                            return true;
-                        }
-                    }
-                    catch
-                    {
-                        message = "A process with the selected game's executable name is running, but its path could not be verified.";
-                        return true;
-                    }
-                }
-            }
-            message = string.Empty;
-            return false;
-        }
-        catch
-        {
-            message = "Could not confirm whether the selected game is closed.";
-            return true;
-        }
-    }
+    private static bool IsSelectedGameProcessRunning(string exePath, out string message) => RuntimeTargetPolicy.ProcessIsRunning(exePath, out message);
+
+    private void HomeHelp_Click(object sender, RoutedEventArgs e) => SetPage(AppPage.Guide);
+
+    private void FrameGenerationGuide_Click(object sender, RoutedEventArgs e) =>
+        OpenExternalLink("https://github.com/mavismmg/MFGAdaUnlock-RenoDx/blob/main/docs/add-frame-generation.md");
 
     private async void MfgSettingsReload_Click(object sender,RoutedEventArgs e){if(!AnyFileOperationBusy)await LoadMfgSettingsAsync();}
     private void SettingsEditor_PreviewInput(object sender,InputEventArgs e)
@@ -1130,7 +1135,9 @@ public partial class MainWindow : Window
         if(AnyFileOperationBusy||mfgSettingsSnapshot is null||mfgSettingsExePath is null||mfgSettingsAddonHash is null||mfgSettingsExePath!=selectedExe||!HasCurrentExecutable())return false;
         var exe=mfgSettingsExePath;var addon=Path.Combine(Path.GetDirectoryName(exe)!,"renodx-mfgunlock.addon64");var addonHash=mfgSettingsAddonHash;var root=mfgSettingsSnapshot.AllowedRoot;
         var gameName = (GamesCombo.SelectedItem as Game)?.Name ?? Path.GetFileName(exe);
-        bool CanWrite(){try{return !IsSelectedGameProcessRunning(exe,out _)&&File.Exists(addon)&&(File.GetAttributes(addon)&FileAttributes.ReparsePoint)==0&&MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addon))==addonHash;}catch{return false;}}
+        bool CanWrite(){try{return !IsSelectedGameProcessRunning(exe,out _) && (settingsStandalone.IsChecked == true
+            ? StandalonePlan.FoundBeside(exe).Single().Artifact.Sha256.Equals(addonHash,StringComparison.OrdinalIgnoreCase)
+            : !StandalonePlan.FoundBeside(exe).Any()&&File.Exists(addon)&&(File.GetAttributes(addon)&FileAttributes.ReparsePoint)==0&&MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addon))==addonHash);}catch{return false;}}
         var edits=PendingMfgEdits();
         if(edits.Length==0)return false;
         var details=string.Join("\n",edits.SelectMany(e=>e.Changes.Select(c=>e.Doc.Service.ConfigFileName+" · ["+e.Doc.Service.SectionFor(e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).Definition)+"] "+c.Key+": "+e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).EffectiveValue+" → "+c.Value)));
@@ -1195,7 +1202,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ShowThemeDialog("Setup review failed", ex.Message, true); }
     }
-    private enum AppPage { Home, About, NvidiaComponents, MfgSettings, DllInstallation, AdvancedRuntime, ReShade, Community, Diagnostics, Recovery, Preferences, Library }
+    private enum AppPage { Home, About, NvidiaComponents, MfgSettings, DllInstallation, AdvancedRuntime, ReShade, Community, Diagnostics, Recovery, Preferences, Library, Guide }
     private enum NvidiaSubpage { Components, StreamlineSdks, InstallComponents }
 
     private void UpdateNvidiaComponentContext()
@@ -1338,8 +1345,9 @@ public partial class MainWindow : Window
     {
         if (InstallButton is null) return;
         var release = ReleasesList.SelectedItem as Release;
+        if (!changingHomeReleaseView) { HomeReleaseView.SelectedAssetIdentity = release?.Asset.AssetId; homeAssetSelectionRevision++; }
         SelectedReleaseText.Text = release is null ? "Select a release to continue" : $"{release.DisplayTag}  ·  {release.AssetName}";
-        UpdateInstallButtonAvailability();
+        RenderStandaloneControls();
     }
 
     private void ReleaseNotesButton_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -1532,6 +1540,7 @@ public partial class MainWindow : Window
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
         if (AnyFileOperationBusy || ReleasesList.SelectedItem is not Release release) return;
+        if (release.Asset.Kind == MfgAssetKind.Standalone) { await InstallStandaloneAsync(release.Asset); return; }
         if (!HasCurrentExecutable())
         {
             ShowThemeDialog("Choose the current game's EXE", "Select an executable from the currently selected game before installing the addon.", isError: true);
@@ -1544,12 +1553,13 @@ public partial class MainWindow : Window
         var target = Path.Combine(Path.GetDirectoryName(targetExe)!, "renodx-mfgunlock.addon64");
         var originalExists = false;
         string? originalHash = null;
-        var temp = Path.Combine(Path.GetTempPath(), "renodx-addon-" + Guid.NewGuid().ToString("N") + ".download");
         addonInstallBusy = true; InstallButton.IsEnabled = false;
         try
         {
             void CheckAddonCopies()
             {
+                if (StandalonePlan.FoundBeside(targetExe).Any())
+                    throw new InvalidDataException("A Standalone proxy was found. Restore it before installing the Add-on.");
                 if(RuntimeDiagnosticsService.FindAddonCopies(targetRoot, targetExe)
                     .Any(name => !name.Equals(Path.GetFileName(target), StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("Another MFG Unlock addon file exists beside the selected EXE. Installing here could load two copies.");
@@ -1558,36 +1568,20 @@ public partial class MainWindow : Window
             using var transfer = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             originalExists = File.Exists(target); originalHash = originalExists ? await StreamlineDigestVerifier.ComputeSha256Async(target) : null;
             SetStatus("Downloading and validating addon…"); Log($"Downloading {release.Tag}…");
-            using var response = await Http.GetAsync(release.Url, HttpCompletionOption.ResponseHeadersRead, transfer.Token);
-            response.EnsureSuccessStatusCode();
-            await using (var input = await response.Content.ReadAsStreamAsync(transfer.Token))
-            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
-            {
-                var buffer = new byte[81920];
-                int count;
-                while ((count = await input.ReadAsync(buffer, transfer.Token)) != 0)
-                {
-                    if (output.Length + count > 100 * 1024 * 1024) throw new InvalidDataException("The downloaded addon has an unexpected file size.");
-                    await output.WriteAsync(buffer.AsMemory(0, count), transfer.Token);
-                }
-            }
-            var info = new FileInfo(temp);
-            if (info.Length < 4096 || info.Length > 100 * 1024 * 1024) throw new InvalidDataException("The downloaded addon has an unexpected file size.");
-            await using (var fs = File.OpenRead(temp))
-            {
-                if (fs.ReadByte() != 'M' || fs.ReadByte() != 'Z') throw new InvalidDataException("The downloaded file is not a valid Windows addon binary.");
-            }
+            using var releaseClient = new OfficialAddonEvidenceClient(AdaptiveStore);
+            var package = await releaseClient.DownloadAddonAsync(release.Asset, transfer.Token);
             if (!File.Exists(targetExe) || !string.Equals(selectedExe, targetExe, StringComparison.OrdinalIgnoreCase) || !IsExeForCurrentGame(targetExe))
                 throw new InvalidOperationException("The game selection changed during download. The active addon was not replaced; select the game and try again.");
             // Install validated bytes through the existing authenticated backup transaction.
             if (IsSelectedGameProcessRunning(targetExe, out var runningMessage)) throw new IOException(runningMessage);
             if (!ShowThemeConfirmation("Install addon?", $"Install {release.Name} ({release.DisplayTag}) to:\n{target}\n\nExisting bytes will be backed up. File placement does not confirm runtime operation.")) return;
-            var bytes = await File.ReadAllBytesAsync(temp);
+            using var recheck = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            await package.Revalidate(recheck.Token);
             if (IsSelectedGameProcessRunning(targetExe, out _) || selectedExe != targetExe || selectedGameRoot != targetRoot)
                 throw new IOException("Game state changed before installation.");
             CheckAddonCopies();
             var transaction = await CreateBackupService(targetRoot).ExecuteAsync(targetRoot,
-                [new BackupTransactionFile(Path.GetRelativePath(targetRoot, target), bytes, originalExists, originalHash)]);
+                [new BackupTransactionFile(Path.GetRelativePath(targetRoot, target), package.Bytes, originalExists, originalHash)]);
             Log("Addon backup/install transaction: " + transaction.TransactionId);
             await RefreshAddonAfterInstallAsync(targetRoot,targetExe);
             SetStatus($"Installed {release.DisplayTag} successfully"); Log($"Installed and validated {release.AssetName} next to the game executable. Original files are protected by a restore transaction.");
@@ -1598,7 +1592,7 @@ public partial class MainWindow : Window
             SetStatus("Installation failed · active addon was left untouched"); Log("Install failed: " + ex.Message);
             ShowThemeDialog("Installation failed", "The addon could not be installed. The active addon was left untouched.\n\n" + ex.Message, isError: true);
         }
-        finally { addonInstallBusy = false; try { if (File.Exists(temp)) File.Delete(temp); } catch { } UpdateInstallButtonAvailability(); }
+        finally { addonInstallBusy = false; RefreshStandaloneObservation(); }
     }
 
     private void ShowThemeDialog(string title, string message, bool isError = false)
@@ -1747,6 +1741,6 @@ public partial class MainWindow : Window
         public string FileCount=>LocalizedPresentation.Language.Format("Files: {0}",Info.Files.Count);
         public string Display => $"{Info.CreatedUtc?.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {Info.Status} · {Info.Files.Count} · {(Info.CanRestore ? "restore available" : Info.Status=="RolledBack"?"Already Restored":"Conflict / review")} · {Info.Message}";
     }
-    private sealed record Release(string Name, string Tag, string Meta, string Url, string AssetName, string PublishedAt, string? Body, string? HtmlUrl, string? ApiUrl)
+    private sealed record Release(string Name, string Tag, string Meta, string Url, string AssetName, string PublishedAt, string? Body, string? HtmlUrl, string? ApiUrl, MfgReleaseAsset Asset)
     { public string DisplayTag=>TechnicalVersionDisplay.Format(Tag); }
 }

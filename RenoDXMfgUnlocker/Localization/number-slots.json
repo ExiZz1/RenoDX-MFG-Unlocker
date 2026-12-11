@@ -1,4 +1,7 @@
 {
+  "Settings writable in this view: {0}": [0],
+  "Parsed declarations: {0} | Protected editors: {1} | Available for approval: {2} | Contextual read-only: {3} | Unrecognized declarations: {4}": [0, 1, 2, 3, 4],
+  "Found INI keys: {0} | Other read-only declarations: {1}": [0, 1],
   "Found {0} transaction(s). Manifests and backups are verified before restore.": [
     0
   ],

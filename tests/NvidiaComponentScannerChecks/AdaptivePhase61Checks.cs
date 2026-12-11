@@ -13,7 +13,7 @@ internal static class AdaptivePhase61Checks
     private static void Record(object row){Results.Add(row);if(Environment.GetEnvironmentVariable("RENODX_PHASE61_RESULTS") is {} p)File.WriteAllText(p,JsonSerializer.Serialize(Results,new JsonSerializerOptions{WriteIndented=true}));}
     private static void Check(bool ok,string why){if(!ok)throw new Exception(why);}
     private static void Refuse(Action action){try{action();}catch(Exception e)when(e is IOException or InvalidDataException or OperationCanceledException){return;}throw new Exception("Unexpected acceptance");}
-    private static string Data=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../../independent-1.12.0"));
+    private static string Data=>Path.Combine(HistoricalFixtures.Root,"independent-1.12.0");
     internal static IEnumerable<(string Name,Action Run)> All(){
         yield return("phase6.1 provenance scope verifies official cached Git blobs and rejects source substitutions",Binding);
         yield return("phase6.1 scoped facts merge identical claims isolate owners and preserve contradictions",Facts);

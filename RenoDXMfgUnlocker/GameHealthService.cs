@@ -63,6 +63,7 @@ internal sealed class GameHealthService(MfgDynamicSettingsCatalog catalog, Func<
         var root = game.Root;
         string addonVersion = "", reshadeVersion = "", streamline = "";
         var addonPresent = false;
+        string? standaloneVersion = null;
         AddonTargetEvidence? addonEvidence=null;
         await Inspect(HealthArea.Addon, () => Read(() =>
         {
@@ -98,6 +99,13 @@ internal sealed class GameHealthService(MfgDynamicSettingsCatalog catalog, Func<
                 Add(HealthArea.ReShade, HealthState.Verified, "ReShade Full Add-on binary verified on disk.", reshadeVersion);
             foreach (var file in report.Files.Where(f => f.BlocksGuidedSetup || f.Kind is ReShadeProxyKind.UnknownThirdParty or ReShadeProxyKind.IdentifiedThirdParty))
                 Add(HealthArea.ReShade, HealthState.Attention, "A proxy needs review before using ReShade Setup.", Path.GetFileName(file.Path));
+            var standalone = report.Files.Where(f => f.Kind == ReShadeProxyKind.StandaloneCandidate).ToArray();
+            if (standalone.Length == 1) standaloneVersion = standalone[0].Version;
+            if (standalone.Length > 0 && !addonPresent)
+                findings.RemoveAll(f => f.Area == HealthArea.Addon && f.State == HealthState.Missing);
+            foreach (var file in standalone)
+                Add(HealthArea.Addon, addonPresent ? HealthState.Conflict : HealthState.Detected, "Standalone file found. Runtime loading is not verified.",
+                    Path.GetFileName(file.Path) + " · " + file.Version);
             if (report.CriticalInspectionFailure)
                 Add(HealthArea.ReShade, HealthState.Unavailable, "This check could not read the required evidence.");
         }));
@@ -153,6 +161,16 @@ internal sealed class GameHealthService(MfgDynamicSettingsCatalog catalog, Func<
         });
         await Inspect(HealthArea.Settings, () => Read(() =>
         {
+            if (standaloneVersion is not null)
+            {
+                foreach (var name in new[] { "MFGUnlock-Core.ini", "MFGAdaUnlock.ini" })
+                {
+                    var path = Path.Combine(folder, name);
+                    EvidencePolicy.SafePath(path);
+                    Add(HealthArea.Settings, HasFile(path) ? HealthState.Detected : HealthState.Missing, name);
+                }
+                return;
+            }
             if (!MfgSettingsCapabilityCatalog.TryStableVersion(addonVersion, out _))
             {
                 Add(HealthArea.Settings, HealthState.Unchecked, "Settings checks require a known addon version.");

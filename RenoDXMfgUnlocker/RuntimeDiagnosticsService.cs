@@ -25,6 +25,7 @@ public sealed record RuntimeDiagnosticReport(IReadOnlyList<string> Statuses, IRe
 {
     public IReadOnlyList<RuntimeDiagnosticMessage> Messages { get; init; } = [];
     internal GameFileInventory? Inventory {get;init;}
+    internal IReadOnlyList<string>? SessionEvidence { get; init; }
 }
 
 /// <summary>Read-only, bounded log evidence. No writes, hooks, driver edits or inferred compatibility grants.</summary>
@@ -108,7 +109,8 @@ public sealed class RuntimeDiagnosticsService
             messages.Add(new(severity, summary, component, details));
         }
         foreach(var folder in new[]{Path.GetDirectoryName(executable)!,Path.Combine(Path.GetDirectoryName(executable)!,"_storage_")})
-        foreach(var name in new[]{"ReShade.log","MFGAdaUnlock-XeMFG.log"}) {
+        foreach(var name in new[]{"ReShade.log","MFGAdaUnlock-XeMFG.log","MFGUnlock-Core.log"}) {
+            if (name == "MFGUnlock-Core.log" && !string.Equals(folder, Path.GetDirectoryName(executable), StringComparison.OrdinalIgnoreCase)) continue;
             token.ThrowIfCancellationRequested();var path=Path.Combine(folder,name);
             try {
                 StreamlineStagingEvidenceService.EnsureNoReparsePoints(gameRoot,path);
@@ -131,7 +133,28 @@ public sealed class RuntimeDiagnosticsService
         }
         var scan=await Task.Run(()=>new NvidiaComponentScanner().Scan(executable,gameRoot,token),token).ConfigureAwait(false);
         var version=FileVersionInfo.GetVersionInfo(executable).FileVersion??"";
-        var parsed=Analyze(executable,version,FindProcess(executable),logs,DateTimeOffset.UtcNow,installedUtc,installationHashesVerified,configurationHashesVerified);
+        var process = FindProcess(executable);
+        StandaloneFile[] standaloneFiles=[];
+        var observedModules=new List<string>();
+        try
+        {
+            standaloneFiles=StandalonePlan.FoundBeside(executable).ToArray();
+            var candidates=standaloneFiles.Select(f=>f.Path)
+                .Concat(scan.Entries.Where(e=>e.Status=="Found"&&!e.IsBackup&&IsComponentFile(e.Path)).Select(e=>e.Path));
+            observedModules.AddRange(ObserveModules(executable,process,candidates));
+            foreach (var standalone in standaloneFiles)
+            {
+                var loaded = observedModules.Contains(standalone.Path,StringComparer.OrdinalIgnoreCase);
+                messages.Add(new(RuntimeMessageSeverity.Information,
+                    loaded ? "Standalone module observed in the selected process. FG activity is not verified."
+                        : "Standalone file found. Runtime loading is not verified.", Path.GetFileName(standalone.Path), standalone.Artifact.Version));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { Notice("The file inventory may be incomplete.", ex.Message, "Standalone"); }
+        var parsed=Analyze(executable,version,process,logs,DateTimeOffset.UtcNow,installedUtc,installationHashesVerified,configurationHashesVerified,
+            standaloneFiles.Length>0, standaloneFiles.Length==1&&observedModules.Contains(standaloneFiles[0].Path,StringComparer.OrdinalIgnoreCase));
+        var sessionEvidence=observedModules.Select(path=>"Current process module observed · "+Path.GetFileName(path)+"\n"+path)
+            .Concat(parsed.Evidence).ToArray();
         var inventory=scan.Entries.ToList();
         try {
             foreach(var entry in InspectHostedStreamline(gameRoot,Path.GetDirectoryName(executable)!))
@@ -148,7 +171,12 @@ public sealed class RuntimeDiagnosticsService
                 Notice(DuplicateAddonWarning, DuplicateAddonWarning, severity: RuntimeMessageSeverity.Warning);
             var addon=Path.Combine(Path.GetDirectoryName(executable)!,"renodx-mfgunlock.addon64");
             StreamlineStagingEvidenceService.EnsureNoReparsePoints(gameRoot,addon);
-            var addonVersion=AddonTargetEvidence.Read(gameRoot,executable).Version;
+            var addonIdentity=AddonTargetEvidence.Read(gameRoot,executable);
+            var addonVersion=standaloneFiles.Length==0?addonIdentity.Version:"";
+            if(standaloneFiles.Length==1&&!addonIdentity.Exists &&
+                StandalonePlan.IsSlot(Path.GetFileName(standaloneFiles[0].Path)) &&
+                !StandalonePlan.Conflicts(GameContext.Create(gameRoot,executable),standaloneFiles[0].Path).Any())
+                addonVersion=standaloneFiles[0].Artifact.Version;
             if(MfgUnlockSettingsService.HasGenerationMethods(addonVersion)){
                 var config=new MfgUnlockSettingsService(true).Load(Path.Combine(Path.GetDirectoryName(executable)!,"MFGAdaUnlock.ini"),gameRoot,addonVersion);
                 configEvidence.Add(ConfigurationEvidence(config));
@@ -166,7 +194,8 @@ public sealed class RuntimeDiagnosticsService
             }
         }catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or InvalidDataException){Notice("Could not verify the saved configuration.", ex.Message);}
         return parsed with {Statuses=new[]{"Runtime detected on disk: "+(dllCount==0?"no known DLLs found (not proof of a broken game).":$"{dllCount} non-backup DLLs; loaded copies unknown.")}.Concat(parsed.Statuses).Concat(configEvidence.Take(1)).ToArray(),
-            Evidence=found.Select(e=>$"Disk · {e.Name} · {e.Version}\n{e.Path}\n{e.IntegritySummary}").Concat(parsed.Evidence).Concat(configEvidence).Concat(scan.Inventory?.Files.Select(f=>string.Format(InventoryPresentation.Language.Culture,InventoryPresentation.Language.Lookup("Physical file: {0}"),f.RelativePath)+" · "+f.Version+"\n"+InventoryPresentation.Describe(f)+"\nSHA-256: "+(f.Sha256??"Unknown"))??[]).ToArray(),Warnings=warnings.Concat(scan.Warnings).Concat(parsed.Warnings).ToArray(),Logs=logs.AsReadOnly(),
+            Evidence=found.Select(e=>$"Disk · {e.Name} · {e.Version}\n{e.Path}\n{e.IntegritySummary}").Concat(sessionEvidence).Concat(configEvidence).Concat(scan.Inventory?.Files.Where(f=>IsComponentFile(f.Path)).Select(f=>string.Format(InventoryPresentation.Language.Culture,InventoryPresentation.Language.Lookup("Physical file: {0}"),f.RelativePath)+" · "+f.Version+"\n"+InventoryPresentation.Describe(f)+"\nSHA-256: "+(f.Sha256??"Unknown"))??[]).ToArray(),Warnings=warnings.Concat(scan.Warnings).Concat(parsed.Warnings).ToArray(),Logs=logs.AsReadOnly(),
+            SessionEvidence=sessionEvidence,
             Inventory=scan.Inventory,
             DiskComponents=BuildDiskInventory(inventory, executable, gameRoot),
             Messages=messages.Concat(parsed.Messages).Concat(scan.Warnings.Select(detail => new RuntimeDiagnosticMessage(
@@ -210,7 +239,26 @@ public sealed class RuntimeDiagnosticsService
         return matches.Count==1 && !unknown?new(matches[0].Id,matches[0].Started,"Current process path/start verified"):
             new(null,null,unknown||matches.Count>1?"Process identity unavailable or ambiguous; current activity cannot be verified":"No matching game process; logs describe previous launches");
     }
-    internal static RuntimeDiagnosticReport Analyze(string exe,string exeVersion,RuntimeProcessSnapshot process,IReadOnlyList<RuntimeLogInput> logs,DateTimeOffset now,DateTimeOffset? installedUtc=null,bool installationHashesVerified=false,bool configurationHashesVerified=false)
+
+    internal static bool IsComponentFile(string path) => Path.GetExtension(path).ToLowerInvariant() is ".dll" or ".addon64";
+
+    private static IReadOnlyList<string> ObserveModules(string executable, RuntimeProcessSnapshot session, IEnumerable<string> modulePaths)
+    {
+        if (session.Id is not int id || session.StartedUtc is not DateTimeOffset started) return [];
+        try
+        {
+            var candidates=modulePaths.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            using var process = Process.GetProcessById(id);
+            if(process.StartTime.ToUniversalTime()!=started.UtcDateTime ||
+                !string.Equals(process.MainModule?.FileName,executable,StringComparison.OrdinalIgnoreCase)) return [];
+            var matching=process.Modules.Cast<ProcessModule>().Select(m=>m.FileName)
+                .Where(candidates.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            return process.HasExited ? [] : matching;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return []; }
+    }
+    internal static RuntimeDiagnosticReport Analyze(string exe,string exeVersion,RuntimeProcessSnapshot process,IReadOnlyList<RuntimeLogInput> logs,DateTimeOffset now,DateTimeOffset? installedUtc=null,bool installationHashesVerified=false,bool configurationHashesVerified=false,
+        bool standalonePresent=false,bool standaloneModuleObserved=false)
     {
         var evidence=new List<string>();var warnings=new List<string>();
         var messages = new List<RuntimeDiagnosticMessage>();
@@ -222,12 +270,27 @@ public sealed class RuntimeDiagnosticsService
         }
         var matchingCurrentSession = false;
         var reshadeLogs = new List<RuntimeLogInput>();
+        var standaloneLogs = new List<RuntimeLogInput>();
+        bool dormantStandalone=false;
         var verifiedChange=installationHashesVerified||configurationHashesVerified;
         string loaded="Not confirmed for the current session",dynamic="Not verified",xemfg="Not verified",restart=installedUtc is not null && verifiedChange?"Verified file change; a later matching game session has not been confirmed":"Not confirmed (no verified pending file change)";
         var jsonSessions=new List<(RuntimeLogInput Log,JsonElement Header,JsonElement[] Events)>();
         foreach(var log in logs) {
             if(log.Text.Length>MaxLogBytes){LogNotice("Log exceeds parse limit: "+log.Path, log);continue;}
             if(Path.GetFileName(log.Path).Equals("ReShade.log",StringComparison.OrdinalIgnoreCase)) { reshadeLogs.Add(log);continue; }
+            if (Path.GetFileName(log.Path).Equals("MFGUnlock-Core.log", StringComparison.OrdinalIgnoreCase))
+            {
+                var lines = log.Text.Split('\n');
+                var dormant = lines.LastOrDefault(line => line.Contains("mfgunlock standalone:", StringComparison.Ordinal) && line.Contains("dormant", StringComparison.OrdinalIgnoreCase));
+                dormantStandalone |= dormant is not null;
+                if(dormant is null && lines.Any(line=>line.Contains("Initializing crosire's ReShade version '",StringComparison.Ordinal)))
+                    standaloneLogs.Add(log);
+                // This text log has a thread id, not a verified process id or UTC start header.
+                // Timestamp freshness alone cannot bind it to the selected process.
+                messages.Add(new(RuntimeMessageSeverity.Information, dormant is null ? "Standalone log found. Session is unverified."
+                    : "Standalone log reports dormant mode. Session is unverified.", "MFGUnlock-Core.log", dormant?.Trim()) { SourceLog = "MFGUnlock-Core.log" });
+                continue;
+            }
             if(!Path.GetFileName(log.Path).Equals("MFGAdaUnlock-XeMFG.log",StringComparison.OrdinalIgnoreCase))continue;
             var events=new List<JsonElement>();int malformed=0;
             foreach(var line in log.Text.Split('\n')) {
@@ -276,6 +339,7 @@ public sealed class RuntimeDiagnosticsService
             // This only recognizes the log schema; Vulkan/Reflex capability is not inferred.
             var knownSchema=MfgSettingsCapabilityCatalog.Find(Str(h,"addon")) is {NativeLog:true};
             var current=jsonSessions.Count==1 && knownSchema && process.Id==pid && process.StartedUtc is {} launch && started>=launch.AddSeconds(-2) && started<=launch.AddMinutes(5) && versionMatch;
+            if((standalonePresent||standaloneLogs.Count>0||dormantStandalone)&&(!standaloneModuleObserved||dormantStandalone))current=false;
             if(installedUtc is {} newer && started<=newer)current=false; // old session cannot validate newly installed bytes
             evidence.Add($"{(current?"Current process session matched":"Previous / unverified session")} · {started:O} · PID {pid}\n{session.Log.Path}\nEXE version {Str(h,"executable_version")} · addon {Str(h,"addon")}\n{process.Description}");
             bool mapped=false;JsonElement? output=null;bool failure=false;var handles=new HashSet<long>();
@@ -364,10 +428,16 @@ public sealed class RuntimeDiagnosticsService
         if(logs.Count==0)warnings.Add("No supported logs found beside the EXE or in _storage_. Start the game yourself only when ready, then refresh; this tool never launches it.");
         if (logs.Count == 0)
             messages.Add(new(RuntimeMessageSeverity.Information, "No supported runtime logs were found."));
-        else if (reshadeLogs.Count == 0)
+        else if (reshadeLogs.Count == 0 && !standalonePresent && standaloneLogs.Count==0 && !dormantStandalone)
             messages.Add(new(RuntimeMessageSeverity.Information, "No ReShade log was found.", "ReShade"));
         foreach (var log in reshadeLogs)
             ParseReShade(log, exe, process, matchingCurrentSession, evidence, warnings, messages, ref dynamic);
+        foreach (var log in standaloneLogs)
+        {
+            var recordedDynamic="Not verified";
+            ParseReShade(log, exe, process, false, evidence, warnings, messages, ref recordedDynamic, standalone:true);
+        }
+        if(standaloneModuleObserved)loaded="Standalone module observed in the selected process. FG activity is not verified.";
         warnings.Add(LogLimits);
         return new(new[]{"DLL installed: "+(installationHashesVerified?"verified against an authenticated current installation transaction":"Not verified by an installation transaction; use the disk inventory"),
             "Loaded modules: "+loaded,"NVIDIA Dynamic MFG: "+dynamic+"; active Not verified (no unambiguous mode-specific presentation evidence)","Intel XeMFG: "+xemfg,"XMX: Not verified; configuration, hook and execute records do not prove current activity.","Restart: "+restart},evidence,warnings) { Messages = messages.ToArray() };
@@ -382,7 +452,7 @@ public sealed class RuntimeDiagnosticsService
         return "Runtime selected (not loaded proof)"+(names.Count==0?"":" · "+string.Join(" / ",names))+"\n"+item.GetRawText();
     }
     private static void ParseReShade(RuntimeLogInput log, string exe, RuntimeProcessSnapshot process, bool matchingCurrentSession,
-        List<string> evidence, List<string> warnings, List<RuntimeDiagnosticMessage> messages, ref string dynamic)
+        List<string> evidence, List<string> warnings, List<RuntimeDiagnosticMessage> messages, ref string dynamic, bool standalone=false)
     {
         var lines=log.Text.Split('\n');var header=Array.FindLastIndex(lines,l=>l.Contains("Initializing crosire's ReShade version '",StringComparison.Ordinal));
         if (header < 0)
@@ -399,21 +469,22 @@ public sealed class RuntimeDiagnosticsService
         var path=Regex.Match(lines[header],@" into '([^']+)' \(0x[0-9A-Fa-f]+\)");
         if (!path.Success || !path.Groups[1].Value.Equals(exe, StringComparison.OrdinalIgnoreCase))
         {
-            messages.Add(new(RuntimeMessageSeverity.Information, "The ReShade log could not be matched to the selected game.", "ReShade", lines[header].Trim()));
+            if(!standalone)messages.Add(new(RuntimeMessageSeverity.Information, "The ReShade log could not be matched to the selected game.", "ReShade", lines[header].Trim()));
             return;
         }
         var initAborted = lines.Skip(header + 1).TakeWhile(line => !line.Contains("| INFO  | Exiting ...", StringComparison.Ordinal))
             .FirstOrDefault(line => line.Contains("Another ReShade instance was already loaded from '", StringComparison.Ordinal) &&
                 line.TrimEnd().EndsWith("! Aborting initialization ...", StringComparison.Ordinal));
-        if (initAborted is not null)
+        if (!standalone && initAborted is not null)
             messages.Add(new(RuntimeMessageSeverity.Error, "ReShade aborted initialization in the recorded session because another instance was loaded.", "ReShade", initAborted.Trim()));
-        else
+        else if(!standalone)
             messages.Add(new(RuntimeMessageSeverity.Information,
                 process.StartedUtc > log.LastWriteUtc
                     ? "ReShade initialization was recorded before the current game session."
                     : "ReShade initialization was recorded. Current activity is unconfirmed.",
                 "ReShade", lines[header].Trim()));
-        evidence.Add("ReShade recorded session (clock-only timestamps; current-process identity not proven)\n"+log.Path+"\n"+lines[header].Trim());
+        evidence.Add((standalone?"Standalone log found. Session is unverified.":"ReShade recorded session (clock-only timestamps; current-process identity not proven)")+
+            "\n"+log.Path+"\n"+lines[header].Trim());
         if (initAborted is not null) return;
         var session = lines.Skip(header + 1).TakeWhile(line =>
             !line.TrimEnd().EndsWith("| Exiting ...", StringComparison.Ordinal)).ToArray();

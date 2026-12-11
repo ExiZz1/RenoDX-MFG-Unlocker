@@ -63,6 +63,10 @@ public sealed class MfgUnlockSettingsService
     public void UseCatalog(MfgDynamicSettingsCatalog catalog)=>Catalog=catalog??throw new ArgumentNullException(nameof(catalog));
     public string ConfigFileName=>xeFg?"MFGAdaUnlock.ini":"ReShade.ini";
     public string ConfigSection=>xeFg?"XeFG":SectionName;
+    internal bool IsStandaloneWriter { get; private init; }
+    private StandaloneEditors StandaloneAuthority { get; init; }
+    internal static MfgUnlockSettingsService ForStandalone(MfgDynamicSettingsCatalog catalog, StandaloneEditors editors) =>
+        new(true,catalog) { IsStandaloneWriter = true, StandaloneAuthority = editors };
     private bool addFrameGenerationOnly;
     private FrameGenerationContract? frameGenerationContract;
     internal static MfgUnlockSettingsService ForReviewedAddFrameGeneration(FrameGenerationContract? contract=null) =>
@@ -85,7 +89,12 @@ public sealed class MfgUnlockSettingsService
 
     public IReadOnlyList<MfgUnlockSettingDefinition> Definitions => xeFg?DefinitionsFor("1.7.0.0"):definitions;
     public IReadOnlyList<MfgUnlockSettingDefinition> DefinitionsFor(string version) =>
-        [..LegacyDefinitionsFor(version),..Catalog.Definitions(ConfigFileName,version).Where(d=>!RetiredInAddon(version,d))];
+        IsStandaloneWriter
+            ? LegacyDefinitionsFor(version).Concat(Catalog.Definitions(ConfigFileName,version))
+                .Concat(StandaloneSettingsContract.PanelDefinitions)
+                .Where(d => StandaloneSettingsContract.Supports(StandaloneAuthority,d,SectionFor(d)))
+                .DistinctBy(d => d.Key,StringComparer.OrdinalIgnoreCase).ToArray()
+            : [..LegacyDefinitionsFor(version),..Catalog.Definitions(ConfigFileName,version).Where(d=>!RetiredInAddon(version,d))];
 
     // The 1.10.0 runtime removed these settings. Omit their editors and reject profile writes;
     // the INI reader preserves any older user values as unknown text.
@@ -109,6 +118,8 @@ public sealed class MfgUnlockSettingsService
 
     private string? CanonicalValue(MfgUnlockSettingDefinition definition,string raw)
     {
+        if (IsStandaloneWriter && definition.Key == "ForceBorderless")
+            return raw.Trim().ToLowerInvariant() switch { "0" or "false" or "off" => "0", "1" or "true" or "on" => "1", _ => null };
         if(definition.CatalogEntry is {} entry)return MfgDynamicSettingsCatalog.Canonical(entry,entry.Type is "Integer" or "Float"?Regex.Replace(raw,@"\s*[;#].*$",""):raw);
         if(definition.Section=="Backend")return definition.Choices.FirstOrDefault(c=>c.Value.Equals(raw.Trim(),StringComparison.OrdinalIgnoreCase))?.Value;
         if(!xeFg)return definition.Choices.FirstOrDefault(c=>c.Value.Equals(raw.Trim(),StringComparison.OrdinalIgnoreCase))?.Value;
@@ -138,12 +149,17 @@ public sealed class MfgUnlockSettingsService
     internal static bool XmxSelected(IEnumerable<MfgUnlockSettingState> settings)=>settings.Any(s=>s.Definition.Key=="Selected"&&s.IsValid&&s.EffectiveValue=="DLSSG")&&settings.Any(s=>s.Definition.Key=="XmxGenerator"&&s.IsValid&&s.EffectiveValue=="1");
     internal static bool NvidiaGeneratorOnly(string key)=>key is "TemporalFix" or "BlackwellFrameworkKernels" or "ExperimentalAdaptiveQuality" or "Rtx50QualityFixes";
 
-    public MfgUnlockSettingsSnapshot Load(string configPath, string allowedRoot, string addonVersion)
+    public MfgUnlockSettingsSnapshot Load(string configPath, string allowedRoot, string addonVersion) => LoadSnapshot(configPath, allowedRoot, addonVersion, false);
+
+    internal MfgUnlockSettingsSnapshot ReadStandalone(string configPath, string allowedRoot, string addonVersion) =>
+        LoadSnapshot(configPath, allowedRoot, addonVersion, true);
+
+    private MfgUnlockSettingsSnapshot LoadSnapshot(string configPath, string allowedRoot, string addonVersion, bool standalone)
     {
         var root = Path.GetFullPath(allowedRoot);
-        var config = ValidateConfigPath(configPath, root);
+        var config = ValidateConfigPath(configPath, root, standalone);
         EnsureNoReparsePoints(root, config);
-        var supported = SupportsVersion(addonVersion);
+        var supported = !standalone && SupportsVersion(addonVersion);
         var exists = File.Exists(config);
         if(exists&&new FileInfo(config).Length>2*1024*1024)throw new InvalidDataException("Configuration is too large for safe settings editing.");
         var bytes = exists ? File.ReadAllBytes(config) : [];
@@ -163,17 +179,17 @@ public sealed class MfgUnlockSettingsService
 
         return new(config, root, addonVersion ?? string.Empty, supported, exists,
             Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes, states, newline, bom,Catalog.Identity) {
-                UnknownSettings=DiscoverUnknown(text,states),FrameGenerationContract=frameGenerationContract
+                UnknownSettings=DiscoverUnknown(text,states,standalone),FrameGenerationContract=frameGenerationContract
             };
     }
 
-    private IReadOnlyList<MfgUnknownSetting> DiscoverUnknown(string text,IReadOnlyList<MfgUnlockSettingState> known)
+    private IReadOnlyList<MfgUnknownSetting> DiscoverUnknown(string text,IReadOnlyList<MfgUnlockSettingState> known,bool standalone)
     {
         var result=new List<MfgUnknownSetting>();var section="";
         foreach(var line in SplitLines(text)){
             var header=Regex.Match(line,@"^\s*\[([^\]]+)\]\s*$");
             if(header.Success){section=header.Groups[1].Value;continue;}
-            if(!xeFg&&!section.Equals(ConfigSection,StringComparison.OrdinalIgnoreCase))continue;
+            if(!standalone&&!xeFg&&!section.Equals(ConfigSection,StringComparison.OrdinalIgnoreCase))continue;
             var pair=Regex.Match(line,@"^\s*([^;#=\s]+)\s*=\s*(.*?)\s*$");
             if(!pair.Success||section.Length==0||known.Any(k=>SectionFor(k.Definition).Equals(section,StringComparison.OrdinalIgnoreCase)&&k.Definition.Key.Equals(pair.Groups[1].Value,StringComparison.OrdinalIgnoreCase)))continue;
             if(result.Count==512)throw new InvalidDataException("Too many unknown settings for safe inspection.");
@@ -184,6 +200,7 @@ public sealed class MfgUnlockSettingsService
 
     public bool CanEdit(MfgUnlockSettingDefinition definition,IEnumerable<MfgUnlockSettingState> states,IReadOnlyDictionary<string,string>? changes=null)
     {
+        if (IsStandaloneWriter && !StandaloneSettingsContract.Supports(StandaloneAuthority, definition, SectionFor(definition))) return false;
         if(definition.CatalogEntry is not {} entry)return true;
         if(entry.Type=="ReadOnly")return false;
         return (entry.Requires??[]).All(d=>states.Any(s=>s.Definition.Key.Equals(d.Key,StringComparison.OrdinalIgnoreCase)&&s.IsValid&&(changes is not null&&changes.TryGetValue(s.Definition.Key,out var value)?value:s.EffectiveValue)==d.Value));
@@ -196,7 +213,7 @@ public sealed class MfgUnlockSettingsService
         if(snapshot.CatalogIdentity!=Catalog.Identity)throw new InvalidDataException("Settings catalog changed. Reload before saving.");
         if (!snapshot.IsSupportedAddonVersion || !SupportsVersion(snapshot.AddonVersion))
             throw new InvalidOperationException(xeFg?"XeMFG advanced editing requires addon 1.7.0 or newer with XeFG configuration support.":$"Settings editing is supported only for MFG Unlock {SupportedAddonVersion}; detected {snapshot.AddonVersion}.");
-        if (snapshot.Settings.Any(setting => !setting.IsValid))
+        if (HasInvalidSettings(snapshot))
             throw new InvalidDataException(ConfigFileName+" contains an invalid MFG Unlock setting. Reload and correct the configuration before saving; no values were changed.");
 
         var config = ValidateConfigPath(snapshot.ConfigPath, snapshot.AllowedRoot);
@@ -209,10 +226,12 @@ public sealed class MfgUnlockSettingsService
         if(addFrameGenerationOnly && (!HostedStreamlineInstaller.ReviewedAddon(snapshot.AddonVersion,frameGenerationContract)
             || changes.Keys.Any(k=>k!="AddFrameGeneration")))
             throw new InvalidDataException("Only the reviewed Add Frame Generation setting can be written in this workflow.");
+        if (IsStandaloneWriter) StandaloneSettingsContract.RequireMethodPair(changes);
         foreach (var (key, value) in changes)
         {
             var definition = DefinitionsFor(snapshot.AddonVersion).FirstOrDefault(item => item.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (definition is null || !CanEdit(definition,snapshot.Settings,changes) || (definition.CatalogEntry is not null?CanonicalValue(definition,value)!=value:!definition.Choices.Any(choice => choice.Value.Equals(value, StringComparison.OrdinalIgnoreCase))))
+            if (definition is null || IsStandaloneWriter && snapshot.Settings.Any(s => s.Definition.Key == definition.Key && !s.IsValid) ||
+                !CanEdit(definition,snapshot.Settings,changes) || (definition.CatalogEntry is not null?CanonicalValue(definition,value)!=value:!definition.Choices.Any(choice => choice.Value.Equals(value, StringComparison.OrdinalIgnoreCase))))
                 throw new InvalidDataException($"Unsupported MFG Unlock setting or value: {key}={value}.");
         }
 
@@ -262,6 +281,9 @@ public sealed class MfgUnlockSettingsService
         return [0xEF, 0xBB, 0xBF, .. encoded];
     }
 
+    internal bool HasInvalidSettings(MfgUnlockSettingsSnapshot snapshot) =>
+        !IsStandaloneWriter && snapshot.Settings.Any(setting => !setting.IsValid);
+
     public static string GetSha256(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     public BackupTransactionFile PrepareTransaction(MfgUnlockSettingsSnapshot snapshot,IReadOnlyDictionary<string,string> changes,Func<bool> canWrite)
     {
@@ -281,12 +303,12 @@ public sealed class MfgUnlockSettingsService
         return match.Success ? match.Value.Replace(',', '.') : string.Empty;
     }
 
-    private string ValidateConfigPath(string path, string root)
+    private string ValidateConfigPath(string path, string root, bool standalone = false)
     {
         var config = Path.GetFullPath(path);
         var normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         if (!config.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase)
-            || !Path.GetFileName(config).Equals(ConfigFileName, StringComparison.OrdinalIgnoreCase))
+            || !Path.GetFileName(config).Equals(standalone && !xeFg ? "MFGUnlock-Core.ini" : ConfigFileName, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Only "+ConfigFileName+" files inside the selected game's folder can be edited.");
         return config;
     }

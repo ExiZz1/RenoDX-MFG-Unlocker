@@ -57,11 +57,15 @@ internal static class MfgSettingsAvailability
         if(!currentGame)return new(false,"Unavailable: select the game again and reload its settings.");
         if(!snapshot.IsSupportedAddonVersion||!service.SupportsVersion(snapshot.AddonVersion))return new(false,"Unavailable: the addon version is unknown or does not support these settings.");
         if(!closed)return new(false,"Unavailable: close the game and reload its settings.");
-        if(snapshot.Settings.Any(s=>!s.IsValid))return new(false,"Unavailable: the configuration contains invalid values. Correct it and reload.");
+        if(service.HasInvalidSettings(snapshot) ||
+            service.IsStandaloneWriter && snapshot.Settings.Any(s => s.Definition.Key == definition.Key && !s.IsValid))
+            return new(false,"Unavailable: the configuration contains invalid values. Correct it and reload.");
         if(!baseAllowed)return new(false,"Unavailable: reload the confirmed addon and configuration before editing.");
         if(service.ConfigFileName=="ReShade.ini"&&MfgUnlockSettingsService.NvidiaGeneratorOnly(definition.Key)&&selectedOrSavedXmx)
             return new(false,"Unavailable: NVIDIA generator options do not apply to XMX. Save a different method and reload first.");
         if(definition.CatalogEntry is {} e){
+            if(!snapshot.Settings.Any(s => s.Definition.Key == definition.Key))
+                return new(false,"Unavailable: this catalog definition does not support the installed addon version.");
             if(!MfgDynamicSettingsCatalog.Supports(e,snapshot.AddonVersion))return new(false,"Unavailable: this catalog definition does not support the installed addon version.");
             if(e.Type=="ReadOnly")return new(false,"Read-only: the catalog does not authorize editing this parameter.");
             foreach(var dependency in e.Requires??[]){

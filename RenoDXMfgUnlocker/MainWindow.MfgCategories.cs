@@ -23,6 +23,7 @@ public partial class MainWindow
             xeMfgSettingRows.Contains(row) ? "MFGAdaUnlock.ini" : "ReShade.ini");
 
     private bool VisibleMfgRow(object value) => value is MfgUnlockSettingRow row &&
+        row.Definition.CatalogEntry?.Type != "ReadOnly" &&
         !MfgSettingsLayout.IsMethodKey(row.Definition.Key) &&
         (SearchingAllCategories ? MatchesSettingsSearch(row) : MfgSettingsLayout.CategoryFor(row.Definition) == mfgCategory);
 
@@ -62,32 +63,25 @@ public partial class MainWindow
         MainSettingsHeading.Text = language.Lookup(searching ? "Settings across all categories" : mfgCategory.ToString());
         MainSettingsHeading.Visibility = searching || !view.IsEmpty ? Visibility.Visible : Visibility.Collapsed;
         var methods = xeMfgSettingRows.Where(r => MfgSettingsLayout.IsMethodKey(r.Definition.Key)).ToArray();
-        var showMethods = !searching ? mfgCategory == MfgSettingsCategory.General : methods.Any(MatchesSettingsSearch);
+        var showMethods = !searching ? settingsStandalone.IsChecked == true || mfgCategory == MfgSettingsCategory.General
+            : methods.Any(MatchesSettingsSearch) ||
+                settingsStandalone.IsChecked == true && MfgSearchBox.Text.Trim().Length != 0 &&
+                MfgSettingsSearch.Includes(settingsFilter, false, methods.All(r => r.CanEdit), methods.Any(r => r.HasPendingValue),
+                    methods.Any(IsMfgFavorite)) &&
+                MfgSettingsSearch.Contains(MfgSearchBox.Text, language, "Generation method", language.Lookup("Generation method"));
         GenerationModePanel.Visibility = showMethods && methods.Length == 2 ? Visibility.Visible : Visibility.Collapsed;
-        GenerationUnavailableText.Visibility = !searching && showMethods && methods.Length != 2 ? Visibility.Visible : Visibility.Collapsed;
-        var unknownSettings = mfgSettingsDocuments.SelectMany(d => d.Snapshot.UnknownSettings
-            .Select(i => (File: d.Service.ConfigFileName, Setting: i))).ToArray();
-        var unknown = unknownSettings
-            .Where(i => MfgSettingsSearch.Contains(MfgSearchBox.Text, language, i.Setting.Key, i.Setting.Section, i.File))
-            .GroupBy(i => (i.File, i.Setting.Section, i.Setting.Key))
-            .Select(g => g.Key.File + " · [" + g.Key.Section + "] " + g.Key.Key + "=" + string.Join(" | ",g.Select(i=>i.Setting.RawValue).Distinct())).ToArray();
-        UnknownSettingsText.Text = unknown.Length == 0 ? language.Lookup("No unknown settings found.") : string.Join("\n", unknown);
-        UnknownSettingsPanel.Visibility = !searching || (settingsFilter is MfgSettingFilter.All or MfgSettingFilter.ReadOnly) && unknown.Length > 0
-            ? Visibility.Visible : Visibility.Collapsed;
+        GenerationUnavailableText.Visibility = settingsStandalone.IsChecked != true && !searching && showMethods && methods.Length != 2 ? Visibility.Visible : Visibility.Collapsed;
         var resultCount = view.Cast<MfgUnlockSettingRow>().Count()
-            + (showMethods ? methods.Count(r => !searching || MatchesSettingsSearch(r)) : 0)
-            + (UnknownSettingsPanel.Visibility == Visibility.Visible ? unknown.Length : 0);
+            + (showMethods && methods.Length == 2 ? 1 : 0);
         MfgSearchCount.Text = language.Format("Matching settings: {0}", resultCount);
         MfgSearchCount.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         MfgSearchClearButton.Visibility = searching ? Visibility.Visible : Visibility.Collapsed;
         RefreshMfgFilterControls();
-        MfgSearchStatus.Text = language.Lookup(displayedMfgRows.Count == 0 && unknownSettings.Length == 0
-            ? "No settings loaded. Select a game, then scan its installed addon."
+        MfgSearchStatus.Text = language.Lookup(displayedMfgRows.Count == 0
+            ? HasCurrentExecutable() ? "" : "No settings loaded. Select a game, then scan its installed addon."
             : searching && resultCount == 0
                 ? "No matching loaded settings. Upstream options require source approval for the detected addon version."
-                : !displayedMfgRows.Any(r => r.CanEdit)
-                    ? "Loaded settings are read-only. Review the addon version, game state and field requirements."
-                    : "");
+                : "");
         MfgSearchStatus.Visibility = MfgSearchStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
@@ -243,5 +237,13 @@ public partial class MainWindow
         LocalizedPresentation.RefreshGeneratedItems(MfgSettingsPage);
     }
     // Save always reads the full backing collections, never the currently filtered controls.
-    private (MfgSettingsDocument Doc,Dictionary<string,string> Changes)[] PendingMfgEdits()=>mfgSettingsDocuments.Where(d=>d.Snapshot.IsSupportedAddonVersion).Select(d=>(Doc:d,Changes:d.Rows.Where(r=>r.HasPendingValue).ToDictionary(r=>r.Definition.Key,r=>r.ProposedValue??"",StringComparer.OrdinalIgnoreCase))).Where(e=>e.Changes.Count>0).ToArray();
+    private (MfgSettingsDocument Doc,Dictionary<string,string> Changes)[] PendingMfgEdits() =>
+        mfgSettingsDocuments.Where(d => d.Snapshot.IsSupportedAddonVersion).Select(d =>
+        {
+            var changes = d.Rows.Where(r => r.HasPendingValue)
+                .ToDictionary(r => r.Definition.Key, r => r.ProposedValue ?? "", StringComparer.OrdinalIgnoreCase);
+            if (d.Service.IsStandaloneWriter)
+                StandaloneSettingsContract.IncludeMethodPair(changes, d.Rows.Select(r => (r.Definition.Key, r.ProposedValue)));
+            return (Doc: d, Changes: changes);
+        }).Where(e => e.Changes.Count > 0).ToArray();
 }

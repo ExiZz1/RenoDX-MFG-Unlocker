@@ -8,7 +8,7 @@ internal static class AdaptivePhase65Checks
     private const string Prefix = "src/addons/mfgunlock/";
     private static readonly string[] LookKeys = ["Intensity", "LocalTone", "LocalStructure", "Skin"];
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
-    private static string Root => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../.."));
+    private static string Root => HistoricalFixtures.Root;
 
     internal static IEnumerable<(string Name, Action Run)> All()
     {

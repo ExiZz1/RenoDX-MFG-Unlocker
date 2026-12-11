@@ -8,9 +8,12 @@ namespace RenoDXMfgUnlocker;
 
 public enum ReShadeGraphicsApi { Unknown,Direct3D11,Direct3D12,Vulkan }
 public enum ReShadeDetectionState { NotFound,DetectedUnknownSupport,FullAddonVerified,StandardVerified,Conflict,NotVerified }
-public enum ReShadeProxyKind { IdentityNotVerified,FullAddonVerified,RecognizedReShade,StandardVerified,IdentifiedThirdParty,UnknownThirdParty }
+public enum ReShadeProxyKind { IdentityNotVerified,FullAddonVerified,RecognizedReShade,StandardVerified,IdentifiedThirdParty,UnknownThirdParty,StandaloneCandidate }
 public sealed record ReShadeFileEvidence(string Path,string Version,string Sha256,bool IsReShade,bool IsNativeX64Dll,bool ReviewedStandard=false,
-    string ProductName="",string FileDescription="",ReShadeProxyKind Kind=ReShadeProxyKind.IdentityNotVerified,string Reason="",bool BlocksGuidedSetup=false);
+    string ProductName="",string FileDescription="",ReShadeProxyKind Kind=ReShadeProxyKind.IdentityNotVerified,string Reason="",bool BlocksGuidedSetup=false)
+{
+    internal bool StandaloneMarker { get; init; }
+}
 public sealed record ReShadeDetectionReport(ReShadeDetectionState State,IReadOnlyList<ReShadeFileEvidence> Files,IReadOnlyList<string> Warnings,IReadOnlyList<string> AlternativeAddonPaths,bool VulkanRegistrationVerified=false)
 {
     public bool HasConflicts=>State==ReShadeDetectionState.Conflict;
@@ -21,7 +24,7 @@ public sealed record ReShadeDetectionReport(ReShadeDetectionState State,IReadOnl
 /// <summary>Bounded read-only inventory. Product names/exports identify candidates, never the full edition.</summary>
 public sealed class ReShadeDetectionService
 {
-    private static readonly string[] Proxies=["dxgi.dll","d3d11.dll","d3d12.dll","d3d9.dll","d3d10.dll","opengl32.dll","ReShade64.dll"];
+    private static readonly string[] Proxies=StandalonePlan.HostSlots.ToArray();
     // Populated only from an observed normal official installation, never from filenames/version strings.
     internal static readonly IReadOnlyDictionary<string,ReShadeDetectionState> ReviewedRuntimeHashes=ReShadeReviewedCatalog.RuntimeHashes;
     private readonly Func<string,ReShadeFileEvidence> inspect;
@@ -74,6 +77,7 @@ public sealed class ReShadeDetectionService
     {
         // Ignore any incoming display classification; derive it from observed evidence again.
         if(!file.IsNativeX64Dll)return file with {Kind=ReShadeProxyKind.IdentityNotVerified,BlocksGuidedSetup=true,Reason="File identity is not verified as a native x64 proxy. Safe replacement is not established."};
+        if(file.StandaloneMarker)return file with {Kind=ReShadeProxyKind.StandaloneCandidate,IsReShade=false,BlocksGuidedSetup=true,Reason="Standalone marker found. Confirm the host before using ReShade setup."};
         if(file.IsReShade)
         {
             if(hashes.GetValueOrDefault(file.Sha256)==ReShadeDetectionState.FullAddonVerified)return file with {Kind=ReShadeProxyKind.FullAddonVerified,BlocksGuidedSetup=false,Reason="Exact reviewed Full Add-on Support SHA-256 matched. This does not prove runtime loading."};
@@ -93,6 +97,8 @@ public sealed class ReShadeDetectionService
         try
         {
             using var pe=new PEReader(input,PEStreamOptions.LeaveOpen);var native=pe.PEHeaders.CoffHeader.Machine==Machine.Amd64&&pe.PEHeaders.CorHeader is null&&(pe.PEHeaders.CoffHeader.Characteristics&Characteristics.Dll)!=0;
+            if(native && StandaloneBinary.ExportedVersion(pe) is {} standalone)
+                return new(path,standalone,hash,false,true) { StandaloneMarker = true };
             var info=FileVersionInfo.GetVersionInfo(path);bool exported=false;
             if(pe.PEHeaders.PEHeader?.ExportTableDirectory is {Size:>0} export)
             {

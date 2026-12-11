@@ -16,7 +16,7 @@ public partial class MainWindow
     {
         var root=selectedGameRoot??throw new IOException("Adaptive6.Stale");var exe=selectedExe??throw new IOException("Adaptive6.Stale");var api=ReShadeApi;
         var edits=PendingMfgEdits().Select(e=>new SettingsPlanEdit(e.Doc.Service,e.Doc.Snapshot,e.Changes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase))).ToArray();
-        var workflow=Prelaunch;var ticket=workflow.Context(GameContext.Create(root,exe) with {SelectedApi=api});
+        var workflow=Prelaunch;var ticket=workflow.Context(edits.Any(e=>e.Writer.IsStandaloneWriter) ? StandaloneGame() : GameContext.Create(root,exe) with {SelectedApi=api});
         var prepared=await workflow.PreviewSettingsAsync(ticket,edits);
         if(!SamePath(root,selectedGameRoot)||!SamePath(exe,selectedExe)||api!=ReShadeApi||!workflow.IsCurrent(ticket))throw new IOException("Adaptive6.Stale");
         lastPrelaunchSettings=prepared;AdaptiveSettingsPlanText.Text=PrelaunchPresentation.SettingsSummary(prepared,LocalizedPresentation.Language);
@@ -42,7 +42,7 @@ public partial class MainWindow
             var ticket=expected;if(!workflow.IsCurrent(ticket))throw new IOException("Adaptive6.Stale");
             using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,ticket.Token);
             var scan=nvidia?.Entries??intel?.Entries??[];
-            var inventory=UnifiedGameInventory.Capture(ticket.Game,scan.Select(r=>r.TargetPath).Concat(currentNvidiaScanResult?.Inventory?.Files.Select(f=>f.Path)??[]).Append(AddonTargetEvidence.AddonPath(exe)),linked.Token);
+            var inventory=UnifiedGameInventory.Capture(ticket.Game,scan.Select(r=>r.TargetPath).Concat(currentNvidiaScanResult?.Inventory?.Files.Select(f=>f.Path)??[]).Append(intel?.HostPath ?? AddonTargetEvidence.AddonPath(exe)),linked.Token);
             var operation=intel is not null?AdaptivePreparationOperation.IntelRuntimeUpdate:hosted?AdaptivePreparationOperation.HostedInstall:AdaptivePreparationOperation.NvidiaExistingUpdate;
             var refs=ImmutableArray.Create(new AdaptiveEvidenceReference("ExistingServicePreview","NoNewAdaptiveAuthority",operation.ToString()));
             var input=new PlanInput(operation,inventory,new(ticket.Generation,0,0,0,"Unknown","Unknown","NoProductionRules","NoProductionRules"),
@@ -59,7 +59,7 @@ internal static class PrelaunchPresentation
     internal static string SettingsSummary(PreparedSettingsSave save,UiLocalization l)=>l.Format("Adaptive6.SettingsReady {0} {1}",save.Plans.Sum(p=>p.Settings.Length),save.Plans.Length);
     internal static string Sha256Details(string digest) => "SHA-256\n" + (digest.Length == 64 ? digest.Insert(32,"\n") : digest);
     internal static string SettingsDetails(PreparedSettingsSave save,UiLocalization l)=>SettingsSummary(save,l)+"\n\n"+l.Lookup("Adaptive6.LegacyAuthority")+"\n"+l.Lookup("Adaptive6.NotRuntime")+"\n\n"+
-        string.Join("\n",save.Plans.SelectMany(p=>p.Settings.Select(s=>s.File+" · ["+s.Section+"] "+s.Key+" → "+s.ProposedValue)))+"\n\n"+Sha256Details(save.Digest);
+        string.Join("\n",save.Plans.SelectMany(p=>p.Settings.Select(s=>p.Actions.Single().TargetPath+" · ["+s.Section+"] "+s.Key+" → "+s.ProposedValue)))+"\n\n"+Sha256Details(save.Digest);
     internal static string Runtime(InstallationPlan plan,UiLocalization l)=>l.Lookup("Adaptive6.LegacyAuthority")+"\n"+l.Format("Adaptive6.ActionCounts {0} {1}",plan.Actions.Count(a=>a.Selected),plan.Actions.Count(a=>a.Kind==PlanActionKind.NoOp))+"\n"+
         l.Lookup(plan.Operation==AdaptivePreparationOperation.HostedInstall?"Adaptive6.HostedBlocked":"Adaptive6.NotRuntime")+(plan.Conflicts.Any(c=>c.BlocksOperation)?"\n"+l.Lookup("Adaptive6.Ownership"):"");
 }

@@ -4,6 +4,21 @@
     <SolidColorBrush x:Key="ShellAccentSurface" Color="#29233A"/>
     <SolidColorBrush x:Key="ShellAccentLine" Color="#685497"/>
 
+    <Style x:Key="ShellModeSelector" TargetType="RadioButton">
+    <Setter Property="Padding" Value="12,7"/><Setter Property="Foreground" Value="{StaticResource Text}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+     <Border x:Name="ModeSurface" Padding="{TemplateBinding Padding}" CornerRadius="8" Background="#181720" BorderBrush="#383044" BorderThickness="1" SnapsToDevicePixels="True">
+      <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ModeSurface" Property="BorderBrush" Value="#8E6FF0"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="ModeSurface" Property="Background" Value="#3B2A59"/><Setter TargetName="ModeSurface" Property="BorderBrush" Value="#A78BFA"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ModeSurface" Property="BorderBrush" Value="#D5C9FF"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ModeSurface" Property="Opacity" Value="0.5"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style>
+
     <Style x:Key="ShellButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
         <Setter Property="MinHeight" Value="34"/>
         <Setter Property="Padding" Value="10,5"/>

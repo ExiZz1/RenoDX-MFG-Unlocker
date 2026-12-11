@@ -1,6 +1,6 @@
-# RenoDX MFG Unlocker v1.6.0 Stable
+# RenoDX MFG Unlocker v1.7.0 Stable
 
-RenoDX MFG Unlocker is a Windows x64 desktop utility by **ExiZz** for installing and managing the official MFG Unlock addon, editing supported settings, and checking the components associated with a game.
+RenoDX MFG Unlocker is a Windows x64 desktop utility by **ExiZz** for installing and managing official MFG Unlock ReShade Add-on and Standalone releases, editing supported settings, and checking the components associated with a game.
 
 [Download the latest stable release](https://github.com/ExiZz1/RenoDX-MFG-Unlocker/releases/latest) · [What's new](CHANGELOG.md) · [Build instructions](BUILDING.md)
 
@@ -10,8 +10,8 @@ Discover Steam games or add games manually. Choose the component EXE and graphic
 
 ## MFG Unlock, settings and runtime components
 
-- **MFG Unlock and Adaptive Core.** Browse official releases and inspect installed addon evidence. The source analyzer can discover declarations and recover typed metadata when it understands their contract. Source compatibility, binary provenance, edit permission and actual runtime activity are evaluated separately. An unknown or changed contract can leave a setting read-only. Protected definitions and the signed settings catalog remain in effect.
-- **MFG Settings.** Search General, Advanced and Other, manage favorites and profiles, review configuration history, and preview before applying supported changes. NVIDIA DLSS-G, Intel XeMFG (CUDA) and experimental XMX depend on addon and runtime capabilities. Generator selection leaves independent settings such as HUD stabilization and Vulkan options under your control.
+- **MFG Unlock and Adaptive Core.** Browse separate release lists for ReShade Add-on and Standalone. On supported D3D12 setups, preview the selected Standalone proxy beside the game EXE and use Restore for managed changes. Inspect the installed host and its evidence. The source analyzer can discover declarations and recover typed metadata when it understands their contract. Source compatibility, binary provenance, edit permission and actual runtime activity are evaluated separately. An unknown or changed contract can leave a setting read-only. Protected definitions and the signed settings catalog remain in effect.
+- **MFG Settings.** Choose the installed host and confirm its target INI. Ten verified editors are available for Standalone, including the generation method. Search General, Advanced and Other, manage favorites and profiles, review configuration history, and preview before applying supported changes. NVIDIA DLSS-G, Intel XeMFG (CUDA) and experimental XMX depend on addon and runtime capabilities. Generator selection leaves independent settings such as HUD stabilization and Vulkan options under your control.
 - **NVIDIA and Intel.** Use verified SDK workflows, supported manual NVIDIA DLL management, and reviewed Intel XeMFG / XeLL setups. Review component versions, file destinations and the installation preview. Hosted Streamline and Add Frame Generation remain subject to their existing verification gates.
 - **ReShade.** Inspect local proxies and launch the verified official Full Add-on Support setup for manual installation. Follow the setup’s own compatibility warnings. Keep a separate backup for changes made by external installers.
 - **Diagnostics and recovery.** Runtime Diagnostics distinguishes files found on disk from modules observed in a session. Export a redacted report and review it before sharing. Supported changes use authenticated backup and Restore records. Restore checks for later external changes before replacing anything.
@@ -39,6 +39,10 @@ Eight interface languages can be switched in Preferences. English, Україн�
 - XMX and Vulkan paths are experimental where offered. Hosted Streamline remains limited to eligible setups. The utility does not distribute a DLSS 5 Neural Rendering runtime or authorize its loader or install paths.
 - An absent DLL can be optional. A different file hash is evidence of a difference from the reference. Files found on disk do not prove compatibility, loading or active frame generation.
 - Use mods only where permitted by the game. Keep backups before changing game files.
+
+## In-app guide
+
+Open **How to use** for an offline guide to choosing a host, reviewing a Preview, reading diagnostics and restoring managed changes.
 
 ## Community and support
 

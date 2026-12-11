@@ -9,7 +9,7 @@ internal static class AdaptivePhase4DChecks
 {
     private const string Prefix="src/addons/mfgunlock/";
     private static readonly List<object> Metrics=[];
-    private static string Root=>Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+    private static string Root=>HistoricalFixtures.Root;
     private static Dictionary<string,string> Source(string tag="1.10.1")=>Read(Path.Combine(Root,"phase3","training",tag+".case.json"));
     private static Dictionary<string,string> Capsule()=>Source().Where(p=>p.Key==Prefix+"backend_selection.hpp"||p.Key==Prefix+"config_store.hpp").ToDictionary(p=>p.Key,p=>p.Value);
     private static Dictionary<string,string> Read(string path){using var json=JsonDocument.Parse(File.ReadAllText(path));return json.RootElement.GetProperty("files").EnumerateObject().ToDictionary(p=>p.Name,p=>p.Value.GetString()!);}

@@ -53,7 +53,7 @@ internal sealed class ControlledEditorPilotFixture:IDisposable,IPrelaunchAdditio
     private static Dictionary<string,string> Project(EvidenceSnapshot snapshot)=>snapshot.Sources.Where(s=>MfgUpstreamSettingsAnalyzer.SafeSourcePath(s.Path)).ToDictionary(s=>s.Path,s=>s.Text,StringComparer.Ordinal);
     internal ControlledEditorPilotFixture(string key,bool newDeclaration=false,Action<Dictionary<string,string>>? mutateSource=null)
     {
-        var dev=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../.."));
+        var dev=HistoricalFixtures.Root;
         official=new(Path.Combine(dev,"phase6_1/live-evidence"));
         var observed=official.Find("1.12.0");parent=observed.Snapshot??throw new SkipCheckException("Genuine authenticated official source cache required; no fabricated binding fallback");
         EvidencePolicy.Validate(parent);parentEvidence=observed.HistoricalIdentity??throw new InvalidDataException("Missing source object identity");

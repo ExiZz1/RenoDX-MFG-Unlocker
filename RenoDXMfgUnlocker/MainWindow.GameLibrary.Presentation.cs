@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -543,6 +544,8 @@ public partial class MainWindow
         var missing = findings.Any(f => f.State == HealthState.Missing);
         var known = !string.IsNullOrWhiteSpace(version) && version is not ("—" or "Unknown version" or "Unknown");
         var value = known ? version! : report is null ? "—" : LT(missing ? "Not detected" : "Not verified");
+        if (area == HealthArea.Addon && LibraryStandaloneLabel(game, report) is { } standalone)
+            value = known && game.Executable is { } exe && File.Exists(AddonTargetEvidence.AddonPath(exe)) ? value + " · " + standalone : standalone;
         var versionText = LibraryText(value, 13, literal: true);
         versionText.FontWeight = FontWeights.SemiBold;
         panel.Children.Add(versionText);

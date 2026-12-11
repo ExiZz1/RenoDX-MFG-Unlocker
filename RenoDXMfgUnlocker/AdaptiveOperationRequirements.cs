@@ -3,7 +3,7 @@ using System.Collections.Immutable;
 namespace RenoDXMfgUnlocker;
 
 // Descriptive, compiled requirement profiles for the future plan bridge. No permissions or paths.
-internal enum AdaptivePreparationOperation { Inventory, BackendRead, SettingsPreview, SettingsSave, SdkPrepare, NvidiaExistingUpdate, IntelRuntimeUpdate, HostedInstall, Diagnostics, Restore }
+internal enum AdaptivePreparationOperation { Inventory, BackendRead, SettingsPreview, SettingsSave, SdkPrepare, NvidiaExistingUpdate, IntelRuntimeUpdate, HostedInstall, Diagnostics, Restore, StandaloneInstall }
 internal enum PreparationEvidence { ObservedTarget, SafePaths, AddonSourceBinding, ReaderContract, ApplicableTypedDescriptors, LegacyWriterValidation,
     ProcessStopped, NoConflicts, BackupVerified, UserConsent, FreshPrecommit, OfficialPackageOrigin, PackageIntegrity, SafeArchiveAndStaging, LicensePolicy,
     ExistingIntegrationRoute, ComponentOwnership, VerifiedRuntimePair, BinaryProvenance, SupportedBuildVariant, HostedSourceContract, LoaderAbi,
@@ -27,7 +27,8 @@ internal static class AdaptiveOperationRequirements
         new(AdaptivePreparationOperation.IntelRuntimeUpdate,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths,PreparationEvidence.ExistingIntegrationRoute,PreparationEvidence.ComponentOwnership,PreparationEvidence.VerifiedRuntimePair,PreparationEvidence.PackageIntegrity,PreparationEvidence.BinaryProvenance,PreparationEvidence.ProcessStopped,PreparationEvidence.NoConflicts,PreparationEvidence.BackupVerified,PreparationEvidence.UserConsent,PreparationEvidence.FreshPrecommit]),
         new(AdaptivePreparationOperation.HostedInstall,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths,PreparationEvidence.BinaryProvenance,PreparationEvidence.SupportedBuildVariant,PreparationEvidence.HostedSourceContract,PreparationEvidence.LoaderAbi,PreparationEvidence.RequiredComponentInventory,PreparationEvidence.OfficialPackageOrigin,PreparationEvidence.PackageIntegrity,PreparationEvidence.ExistingIntegrationRoute,PreparationEvidence.ComponentOwnership,PreparationEvidence.RuntimePrerequisites,PreparationEvidence.ProcessStopped,PreparationEvidence.NoConflicts,PreparationEvidence.BackupVerified,PreparationEvidence.UserConsent,PreparationEvidence.FreshPrecommit]),
         new(AdaptivePreparationOperation.Diagnostics,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths]),
-        new(AdaptivePreparationOperation.Restore,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths,PreparationEvidence.AuthenticatedManifest,PreparationEvidence.BackupIntegrity,PreparationEvidence.ProcessStopped,PreparationEvidence.NoConflicts,PreparationEvidence.UserConsent,PreparationEvidence.FreshPrecommit])
+        new(AdaptivePreparationOperation.Restore,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths,PreparationEvidence.AuthenticatedManifest,PreparationEvidence.BackupIntegrity,PreparationEvidence.ProcessStopped,PreparationEvidence.NoConflicts,PreparationEvidence.UserConsent,PreparationEvidence.FreshPrecommit]),
+        new(AdaptivePreparationOperation.StandaloneInstall,[PreparationEvidence.ObservedTarget,PreparationEvidence.SafePaths,PreparationEvidence.BinaryProvenance,PreparationEvidence.PackageIntegrity,PreparationEvidence.ComponentOwnership,PreparationEvidence.ProcessStopped,PreparationEvidence.NoConflicts,PreparationEvidence.BackupVerified,PreparationEvidence.UserConsent,PreparationEvidence.FreshPrecommit])
     ];
     internal static PreparationAssessment DescribeMissing(AdaptivePreparationOperation operation,IReadOnlyDictionary<PreparationEvidence,EvidenceSatisfaction> observations)
     {

@@ -31,7 +31,10 @@ public partial class MainWindow
     {
         ReShadeView.ApiPicker.Style=GamesCombo.Style;ReShadeView.ApiPicker.ItemsSource=new[]{"Direct3D 11","Direct3D 12","Vulkan"};ReShadeView.ApiPicker.SelectedIndex=-1;
         ReShadeView.PackageText.Text="ReShade — Full Add-on Support · "+ReShadeInstallerVerifier.Reviewed.Version;
-        ReShadeView.ApiPicker.SelectionChanged+=(_,_)=>{RememberLibraryApi();InvalidatePrelaunchPlans();ResetReShadeScan();RenderReShade();};
+        HomeGraphicsApi.Style=GamesCombo.Style;
+        HomeGraphicsApi.ItemsSource=ReShadeView.ApiPicker.ItemsSource;
+        HomeGraphicsApi.SelectionChanged+=(_,_)=>{if(ReShadeView.ApiPicker.SelectedIndex!=HomeGraphicsApi.SelectedIndex)ReShadeView.ApiPicker.SelectedIndex=HomeGraphicsApi.SelectedIndex;};
+        ReShadeView.ApiPicker.SelectionChanged+=(_,_)=>{HomeGraphicsApi.SelectedIndex=ReShadeView.ApiPicker.SelectedIndex;RememberLibraryApi();InvalidatePrelaunchPlans();ResetReShadeScan();RenderReShade();RefreshStandaloneObservation();};
         ReShadeView.HomeButton.Click+=Home_Click;
         ReShadeView.ScanButton.Click+=async(_,_)=>await RefreshReShadeAsync();
         ReShadeView.PrepareButton.Click+=async(_,_)=>await PrepareReShadeAsync(null);

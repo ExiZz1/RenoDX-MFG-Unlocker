@@ -1,9 +1,38 @@
 using System.IO;
+using System.Diagnostics;
 namespace RenoDXMfgUnlocker;
 
 /// <summary>Read inventories never grant write authority to other discovered locations.</summary>
 internal static class RuntimeTargetPolicy
 {
+    internal static bool ProcessIsRunning(string executable, out string message)
+    {
+        try
+        {
+            var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
+            try
+            {
+                foreach (var process in processes)
+                {
+                    var path = process.MainModule?.FileName;
+                    if (path is null || string.Equals(Path.GetFullPath(path), executable, StringComparison.OrdinalIgnoreCase))
+                    {
+                        message = "The selected game appears to be running.";
+                        return true;
+                    }
+                }
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+            message = "";
+            return false;
+        }
+        catch
+        {
+            message = "Could not confirm whether the selected game is closed.";
+            return true;
+        }
+    }
+
     internal static void Validate(string root,string executable,string target,bool allowIntelStorage)
     {
         root=StreamlineStagingEvidenceService.Canonical(root);executable=Path.GetFullPath(executable);target=StreamlineStagingEvidenceService.Canonical(target);

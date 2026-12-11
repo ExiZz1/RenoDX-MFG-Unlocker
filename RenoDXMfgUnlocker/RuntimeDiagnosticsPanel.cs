@@ -72,7 +72,8 @@ internal sealed class RuntimeDiagnosticsPanel(Action<string,string>? details=nul
             Children.Add(new Expander {Header="Technical Details",Content=ExpertButton,Margin=new Thickness(0,12,0,0)});
         }else if(section=="Installed Components"){
             if(report.Inventory is {} inventory){
-                foreach(var copy in PrelaunchInventoryPresentation.Copies(inventory,LocalizedPresentation.Language))Card(copy.Title,copy.Summary,copy.Details);
+                var components=inventory with {Files=inventory.Files.Where(f=>RuntimeDiagnosticsService.IsComponentFile(f.Path)).ToArray()};
+                foreach(var copy in PrelaunchInventoryPresentation.Copies(components,LocalizedPresentation.Language))Card(copy.Title,copy.Summary,copy.Details);
                 LocalizedPresentation.RefreshGeneratedItems(this);return;
             }
             var disk=report.Evidence.Where(e=>e.StartsWith("Disk · ",StringComparison.Ordinal)).ToArray();
@@ -80,9 +81,9 @@ internal sealed class RuntimeDiagnosticsPanel(Action<string,string>? details=nul
             if(disk.Length==0)Children.Add(Label("No component inventory in this snapshot."));
         }else if(section=="Session / Loaded Modules"){
             var context="Unconfirmed evidence";var provenance="";
-            foreach(var line in report.Evidence.Where(e=>!e.StartsWith("Disk · ",StringComparison.Ordinal))){
-                if(line.StartsWith("Current process session matched",StringComparison.Ordinal)){context="Confirmed current session";provenance=line;}
-                else if(line.StartsWith("Previous / unverified session",StringComparison.Ordinal)||line.StartsWith("ReShade recorded session",StringComparison.Ordinal)){context="Historical / unconfirmed session";provenance=line;}
+            foreach(var line in report.SessionEvidence??report.Evidence.Where(e=>!e.StartsWith("Disk · ",StringComparison.Ordinal)).ToArray()){
+                if(line.StartsWith("Current process session matched",StringComparison.Ordinal)||line.StartsWith("Current process module observed",StringComparison.Ordinal)){context="Confirmed current session";provenance=line;}
+                else if(line.StartsWith("Previous / unverified session",StringComparison.Ordinal)||line.StartsWith("ReShade recorded session",StringComparison.Ordinal)||line.StartsWith("Standalone log found.",StringComparison.Ordinal)){context="Historical / unconfirmed session";provenance=line;}
                 Card(context,RuntimeDiagnosticVersionDisplay.Evidence(line.Split('\n')[0]),RuntimeDiagnosticVersionDisplay.Evidence(provenance+"\n\n"+line));
             }
         }else if(section=="Diagnostic messages"){
