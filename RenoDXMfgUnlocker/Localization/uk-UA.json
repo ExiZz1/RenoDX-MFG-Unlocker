@@ -1,4 +1,7 @@
 {
+  "Optional Frame Warp runtime not detected.": "Додатковий модуль Frame Warp не виявлено.",
+  "Frame Warp module observed. Activity unverified.": "Модуль Frame Warp завантажено. Активність не підтверджено.",
+  "Frame Warp file found. Loading unverified.": "Файл Frame Warp знайдено. Завантаження не підтверджено.",
   "This Standalone release has no verified Intel runtime contract.": "Для цього релізу Standalone немає перевіреного контракту Intel runtime.",
   "Install the Standalone Intel runtime beside the selected game EXE.": "Установіть Intel runtime для Standalone поруч із вибраним EXE гри.",
   "Floating MFG panel": "Плаваюча панель MFG",

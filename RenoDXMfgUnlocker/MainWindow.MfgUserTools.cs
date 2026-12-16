@@ -286,7 +286,7 @@ public partial class MainWindow
             foreach (var document in mfgSettingsDocuments.Where(d => d.Rows.Any(staged.ContainsKey)))
             {
                 var candidate = document.Rows.Where(r => Value(r) is not null && Value(r) != r.State?.EffectiveValue)
-                    .ToDictionary(r => r.Definition.Key, r => Value(r)!, StringComparer.OrdinalIgnoreCase);
+                    .ToDictionary(r => r.Definition.EditId, r => Value(r)!, StringComparer.OrdinalIgnoreCase);
                 if (document.Service.IsStandaloneWriter)
                     StandaloneSettingsContract.IncludeMethodPair(candidate, document.Rows.Select(row => (row.Definition.Key, Value(row))));
                 document.Service.CreateUpdatedBytes(document.Snapshot, candidate);
@@ -308,8 +308,8 @@ public partial class MainWindow
     {
         var changes = edits.SelectMany(e => e.Changes.Select(c =>
         {
-            var state = e.Doc.Snapshot.Settings.Single(s => s.Definition.Key == c.Key);
-            var label = new MfgProfileValue(e.Doc.Service.ConfigFileName, e.Doc.Service.SectionFor(state.Definition), c.Key, c.Value).Caption;
+            var state = e.Doc.Snapshot.Settings.Single(s => s.Definition.EditId == c.Key);
+            var label = new MfgProfileValue(e.Doc.Service.ConfigFileName, e.Doc.Service.SectionFor(state.Definition), state.Definition.Key, c.Value).Caption;
             return new MfgHistoryChange(label, state.EffectiveValue, c.Value);
         })).ToArray();
         return RecordMfgHistory(exe,game,transaction,changes);

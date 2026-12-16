@@ -58,7 +58,7 @@ internal static class AdaptiveLegacyPlanBridge
         if(input.Operation!=AdaptivePreparationOperation.SettingsSave||!Same(snapshot.AllowedRoot,RequireGame(input).Root)||changes.Count>256)throw new InvalidDataException("Wrong settings scope.");
         input=input with {Evidence=input.Evidence.Add(new("SettingsCatalog",snapshot.CatalogIdentity,snapshot.ConfigPath))};
         var descriptors=changes.OrderBy(p=>p.Key,StringComparer.Ordinal).Select(pair=>{
-            var state=snapshot.Settings.SingleOrDefault(s=>s.Definition.Key.Equals(pair.Key,StringComparison.OrdinalIgnoreCase));
+            var state=snapshot.Settings.SingleOrDefault(s=>s.Definition.EditId.Equals(pair.Key,StringComparison.OrdinalIgnoreCase));
             if(state is null)return new PlanSetting(Path.GetFileName(snapshot.ConfigPath),"Unknown",pair.Key,"Unknown",null,[],null,null,[],pair.Value,false,["Adaptive.Plan.UnknownSetting"],false);
             var d=state.Definition;var e=d.CatalogEntry;var valid=state.IsValid&&writer.CanEdit(d,snapshot.Settings,changes);
             return new PlanSetting(Path.GetFileName(snapshot.ConfigPath),writer.SectionFor(d),d.Key,e?.Type??"Enum",d.DefaultValue,d.Choices.Select(c=>c.Value).ToImmutableArray(),

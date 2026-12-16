@@ -243,6 +243,9 @@ checks.Add(("rc4 hosted readiness distinguishes disk hashes from the cache and p
 checks.Add(("rc9 provider-only change leaves identical Streamline files untouched and restores provider",ProviderOnlyCycle));
 checks.Add(("Windows symbolic link specifically is rejected (no junction fallback)",TransactionRejectsSymbolicLinkOnly));
 checks.AddRange(StandalonePhase1Checks.All());
+checks.Add(("v171 transaction verified standalone real binary", Adaptive171Checks.Transaction));
+checks.Add(("v171 autonomous direct scalar read across official hosts", Adaptive171Checks.Autonomous));
+checks.Add(("v171 signed fallback isolation and rollback", Adaptive171Checks.Fallback));
 if(args.Length==1&&args[0]=="--nonvisual"){
     var path=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../../../tools/NonVisualChecks.json"));
     var names=JsonSerializer.Deserialize<string[]>(File.ReadAllText(path))??throw new InvalidDataException("Missing nonvisual check selection");

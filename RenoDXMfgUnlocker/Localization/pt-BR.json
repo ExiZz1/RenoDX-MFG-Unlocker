@@ -1,4 +1,7 @@
 {
+  "Optional Frame Warp runtime not detected.": "Componente opcional Frame Warp não detectado.",
+  "Frame Warp module observed. Activity unverified.": "Módulo Frame Warp carregado. Atividade não confirmada.",
+  "Frame Warp file found. Loading unverified.": "Arquivo Frame Warp encontrado. Carregamento não confirmado.",
   "This Standalone release has no verified Intel runtime contract.": "Esta versão do Standalone não tem um contrato verificado para o runtime Intel.",
   "Install the Standalone Intel runtime beside the selected game EXE.": "Instale o runtime Intel do Standalone ao lado do EXE selecionado do jogo.",
   "Floating MFG panel": "Painel flutuante do MFG",

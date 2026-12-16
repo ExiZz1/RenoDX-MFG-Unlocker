@@ -1,4 +1,7 @@
 {
+  "Optional Frame Warp runtime not detected.": "Volitelná součást Frame Warp nezjištěna.",
+  "Frame Warp module observed. Activity unverified.": "Modul Frame Warp načten. Aktivita nepotvrzena.",
+  "Frame Warp file found. Loading unverified.": "Soubor Frame Warp nalezen. Načtení nepotvrzeno.",
   "This Standalone release has no verified Intel runtime contract.": "U tohoto vydání Standalone není ověřený kontrakt pro běhové prostředí Intel.",
   "Install the Standalone Intel runtime beside the selected game EXE.": "Nainstalujte běhové prostředí Intel pro Standalone vedle vybraného souboru EXE hry.",
   "Floating MFG panel": "Plovoucí panel MFG",

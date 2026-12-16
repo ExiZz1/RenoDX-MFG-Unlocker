@@ -23,7 +23,16 @@ internal static class UpstreamPanelStrings
         if(!files.TryGetValue(KeysPath,out var keysSource)||!files.TryGetValue(EnglishPath,out var table))return null;
         var enums=EnumBody.Matches(keysSource);
         if(enums.Count!=1)return null;
-        var keys=enums[0].Groups["keys"].Value.Split(',').Select(k=>k.Trim()).ToArray();
+        // Strip line comments before splitting on commas. C++ joins escaped lines before
+        // comment removal, so a continuation could silently swallow the next identifier.
+        var body = enums[0].Groups["keys"].Value;
+        if (body.Contains('\\') || body.Contains("??/", StringComparison.Ordinal)) return null;
+        var identifiers = string.Join('\n', body.Split('\n').Select(line =>
+        {
+            var comment = line.IndexOf("//", StringComparison.Ordinal);
+            return comment < 0 ? line : line[..comment];
+        }));
+        var keys=identifiers.Split(',').Select(k=>k.Trim()).ToArray();
         if(keys.Length is <2 or >4096||keys[^1]!="kCount"||keys.Any(k=>!Key.IsMatch(k))
             ||keys.Distinct(StringComparer.Ordinal).Count()!=keys.Length)return null;
 

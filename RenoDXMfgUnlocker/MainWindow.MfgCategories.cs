@@ -241,7 +241,7 @@ public partial class MainWindow
         mfgSettingsDocuments.Where(d => d.Snapshot.IsSupportedAddonVersion).Select(d =>
         {
             var changes = d.Rows.Where(r => r.HasPendingValue)
-                .ToDictionary(r => r.Definition.Key, r => r.ProposedValue ?? "", StringComparer.OrdinalIgnoreCase);
+                .ToDictionary(r => r.Definition.EditId, r => r.ProposedValue ?? "", StringComparer.OrdinalIgnoreCase);
             if (d.Service.IsStandaloneWriter)
                 StandaloneSettingsContract.IncludeMethodPair(changes, d.Rows.Select(r => (r.Definition.Key, r.ProposedValue)));
             return (Doc: d, Changes: changes);

@@ -15,6 +15,9 @@ public sealed record MfgUnlockSettingDefinition(
     string? Section = null,
     MfgCatalogEntry? CatalogEntry = null)
 {
+    internal string? AdaptiveIdentity { get; init; }
+    internal string? ReviewIdentity {get;init;}
+    internal string EditId => AdaptiveIdentity ?? Key;
     internal bool IsUpstreamSource {get;init;}
     internal string MetadataTrust {get;init;}="Built-in reviewed metadata";
 }
@@ -67,6 +70,12 @@ public sealed class MfgUnlockSettingsService
     private StandaloneEditors StandaloneAuthority { get; init; }
     internal static MfgUnlockSettingsService ForStandalone(MfgDynamicSettingsCatalog catalog, StandaloneEditors editors) =>
         new(true,catalog) { IsStandaloneWriter = true, StandaloneAuthority = editors };
+    private MfgUnlockSettingDefinition[] adaptive = [];
+    internal void SetAdaptive(IEnumerable<MfgUnlockSettingDefinition> observations)
+    {
+        adaptive = observations.Where(d => d.CatalogEntry is {File:"MFGAdaUnlock.ini"} e &&
+            d.AdaptiveIdentity==e.File+"|"+e.Section+"|"+e.Key).ToArray();
+    }
     private bool addFrameGenerationOnly;
     private FrameGenerationContract? frameGenerationContract;
     internal static MfgUnlockSettingsService ForReviewedAddFrameGeneration(FrameGenerationContract? contract=null) =>
@@ -88,7 +97,17 @@ public sealed class MfgUnlockSettingsService
     ];
 
     public IReadOnlyList<MfgUnlockSettingDefinition> Definitions => xeFg?DefinitionsFor("1.7.0.0"):definitions;
-    public IReadOnlyList<MfgUnlockSettingDefinition> DefinitionsFor(string version) =>
+    public IReadOnlyList<MfgUnlockSettingDefinition> DefinitionsFor(string version)
+    {
+        var baseline = ExistingDefinitions(version);
+        if (!xeFg || adaptive.Length==0) return baseline;
+        var names = baseline.Select(d=>d.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var extra = adaptive.Where(d=>MfgDynamicSettingsCatalog.Supports(d.CatalogEntry!,version))
+            .Where(d=>!names.Contains(d.Key)).GroupBy(d=>d.EditId,StringComparer.OrdinalIgnoreCase).Where(g=>g.Count()==1);
+        return [..baseline,..extra.Select(g=>g.Single())];
+    }
+
+    private IReadOnlyList<MfgUnlockSettingDefinition> ExistingDefinitions(string version) =>
         IsStandaloneWriter
             ? LegacyDefinitionsFor(version).Concat(Catalog.Definitions(ConfigFileName,version))
                 .Concat(StandaloneSettingsContract.PanelDefinitions)
@@ -203,7 +222,7 @@ public sealed class MfgUnlockSettingsService
         if (IsStandaloneWriter && !StandaloneSettingsContract.Supports(StandaloneAuthority, definition, SectionFor(definition))) return false;
         if(definition.CatalogEntry is not {} entry)return true;
         if(entry.Type=="ReadOnly")return false;
-        return (entry.Requires??[]).All(d=>states.Any(s=>s.Definition.Key.Equals(d.Key,StringComparison.OrdinalIgnoreCase)&&s.IsValid&&(changes is not null&&changes.TryGetValue(s.Definition.Key,out var value)?value:s.EffectiveValue)==d.Value));
+        return (entry.Requires??[]).All(d=>states.Any(s=>s.Definition.EditId.Equals(d.Key,StringComparison.OrdinalIgnoreCase)&&s.IsValid&&(changes is not null&&changes.TryGetValue(s.Definition.Key,out var value)?value:s.EffectiveValue)==d.Value));
     }
 
     public byte[] CreateUpdatedBytes(MfgUnlockSettingsSnapshot snapshot, IReadOnlyDictionary<string, string> changes)
@@ -229,8 +248,8 @@ public sealed class MfgUnlockSettingsService
         if (IsStandaloneWriter) StandaloneSettingsContract.RequireMethodPair(changes);
         foreach (var (key, value) in changes)
         {
-            var definition = DefinitionsFor(snapshot.AddonVersion).FirstOrDefault(item => item.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (definition is null || IsStandaloneWriter && snapshot.Settings.Any(s => s.Definition.Key == definition.Key && !s.IsValid) ||
+            var definition = DefinitionsFor(snapshot.AddonVersion).FirstOrDefault(item => item.EditId.Equals(key, StringComparison.OrdinalIgnoreCase));
+            if (definition is null || IsStandaloneWriter && snapshot.Settings.Any(s => s.Definition.EditId == definition.EditId && !s.IsValid) ||
                 !CanEdit(definition,snapshot.Settings,changes) || (definition.CatalogEntry is not null?CanonicalValue(definition,value)!=value:!definition.Choices.Any(choice => choice.Value.Equals(value, StringComparison.OrdinalIgnoreCase))))
                 throw new InvalidDataException($"Unsupported MFG Unlock setting or value: {key}={value}.");
         }
@@ -242,11 +261,12 @@ public sealed class MfgUnlockSettingsService
         if (changes.Count == 0) return current;
         var text = Decode(current, snapshot.HasUtf8Bom);
         var lines = SplitLines(text);
-        foreach(var group in changes.GroupBy(c=>SectionFor(DefinitionsFor(snapshot.AddonVersion).Single(d=>d.Key.Equals(c.Key,StringComparison.OrdinalIgnoreCase))))){
+        var targets=DefinitionsFor(snapshot.AddonVersion).ToDictionary(d=>d.EditId,StringComparer.OrdinalIgnoreCase);
+        foreach(var group in changes.GroupBy(c=>SectionFor(targets[c.Key]))){
         var sectionName=group.Key;
         var section = FindSection(lines,sectionName);
         if (section.Count > 1) throw new InvalidDataException($"{ConfigFileName} contains multiple [{ConfigSection}] sections; no change was made.");
-        var edits = group.ToDictionary(item => item.Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
+        var edits = group.ToDictionary(item => targets[item.Key].Key, item => item.Value, StringComparer.OrdinalIgnoreCase);
         if (section.Count == 1)
         {
             var start = section[0];

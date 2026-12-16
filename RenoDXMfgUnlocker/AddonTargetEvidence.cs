@@ -6,6 +6,7 @@ namespace RenoDXMfgUnlocker;
 
 internal sealed record AddonTargetEvidence(string Root,string Executable,bool Exists,string Version,string Hash)
 {
+    internal string? HostCatalogId { get; init; }
     internal string? StandalonePath { get; init; }
     internal static string AddonPath(string executable) =>
         Path.Combine(Path.GetDirectoryName(executable)!,HostedStreamlineInstaller.AddonName);

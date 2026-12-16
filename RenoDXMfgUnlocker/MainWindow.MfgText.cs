@@ -6,7 +6,7 @@ public partial class MainWindow
 {
     private readonly Dictionary<TextBlock,Func<UiLocalization,string>> mfgTextRenderers=[];
     private readonly Dictionary<TextBlock,string> mfgTextKeys=[];
-    private void SetMfgText(TextBlock element,string key,params object?[] arguments){SetMfgText(element,l=>l.Format(key,arguments));mfgTextKeys[element]=key;}
+    private void SetMfgText(TextBlock element,string key,params object?[] arguments){SetMfgText(element,l=>arguments.Length==0 ? l.Lookup(key) : l.Format(key,arguments));mfgTextKeys[element]=key;}
     private void SetMfgText(TextBlock element,Func<UiLocalization,string> render)
     {
         mfgTextRenderers[element]=render;

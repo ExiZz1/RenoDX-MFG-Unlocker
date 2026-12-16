@@ -7,7 +7,7 @@ public partial class MainWindow
 {
     private sealed record SettingsSourceReport(GameContext Game, string Host, string Hash, long Size, DateTime WriteTime,
         UpstreamSettingsAnalysis Analysis, ReleaseBinding? Binding, StandaloneEditors Editors = StandaloneEditors.None,
-        string? EditorBlock = null)
+        string? EditorBlock = null, MfgUnlockSettingDefinition[]? Extras = null)
     {
         internal bool IsCurrent()
         {
@@ -49,9 +49,9 @@ public partial class MainWindow
     }
 
     private void PublishSettingsSource(MfgAssetKind kind, GameContext game, FileInfo file, string sha256,
-        UpstreamSettingsAnalysis analysis, ReleaseBinding? binding, StandaloneEditors editors = StandaloneEditors.None, string? block = null)
+        UpstreamSettingsAnalysis analysis, ReleaseBinding? binding, StandaloneEditors editors = StandaloneEditors.None, string? block = null, MfgUnlockSettingDefinition[]? extras = null)
     {
-        settingsSourceReports[kind] = new(game, file.FullName, sha256, file.Length, file.LastWriteTimeUtc, analysis, binding, editors, block);
+        settingsSourceReports[kind] = new(game, file.FullName, sha256, file.Length, file.LastWriteTimeUtc, analysis, binding, editors, block, extras);
         settingsSourceMessages.Remove(kind);
         UpdateUpstreamPresentation();
     }
@@ -96,6 +96,8 @@ public partial class MainWindow
             var baselineServices = new[] { new MfgUnlockSettingsService(false, active), new MfgUnlockSettingsService(true, active) };
             foreach (var service in standalone ? baselineServices.Append(MfgUnlockSettingsService.ForStandalone(baseline, report.Editors)) : baselineServices)
             {
+                if (report.EditorBlock is null && (standalone ? service.IsStandaloneWriter : service.ConfigFileName=="MFGAdaUnlock.ini"))
+                    service.SetAdaptive(report.Extras ?? []);
                 foreach (var definition in service.DefinitionsFor(report.Binding?.Artifact.Version ?? analysis.Snapshot.Tag.TrimStart('v')))
                 {
                     var file = service.ConfigFileName;

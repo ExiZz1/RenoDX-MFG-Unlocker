@@ -30,7 +30,7 @@ internal static class StandaloneSettingsContract
     private const string Advanced = "98E2C45B5208F8A2FCFC923A194AFE96AF20377AB540924A97D960C24BC029E3";
     private const string Xmx = "24D832BDD323E6394BFC2C8B0332A4C1F3DA0F48A25FFE1D093F04636017742A";
 
-    private static bool Matches(EvidenceSnapshot snapshot, string path, string digest) => snapshot.Sources.Any(s =>
+    internal static bool Matches(EvidenceSnapshot snapshot, string path, string digest) => snapshot.Sources.Any(s =>
         s.Path == Prefix + path && s.Sha256.Equals(digest, StringComparison.OrdinalIgnoreCase));
 
     // Both pre-launch Intel routes use the pinned pair from the executable directory.
@@ -60,9 +60,10 @@ internal static class StandaloneSettingsContract
                 true, type == "Enum" ? choices.Select(choice => choice.Value).ToArray() : null, min, max));
 
     internal static (MfgUnlockSettingsService Writer, MfgUnlockSettingsSnapshot Snapshot) ReadSettings(
-        GameContext game, StandaloneFile file, MfgDynamicSettingsCatalog catalog, StandaloneEditors editors)
+        GameContext game, StandaloneFile file, MfgDynamicSettingsCatalog catalog, StandaloneEditors editors, MfgUnlockSettingDefinition[]? extras = null)
     {
         var writer = MfgUnlockSettingsService.ForStandalone(catalog, editors);
+        if (editors!=StandaloneEditors.None && extras!=null) writer.SetAdaptive(extras);
         var path = Path.Combine(game.RuntimeDirectory, "MFGAdaUnlock.ini");
         return (writer, editors == StandaloneEditors.None
             ? writer.ReadStandalone(path, game.Root, file.Artifact.Version) : writer.Load(path, game.Root, file.Artifact.Version));
@@ -85,13 +86,24 @@ internal static class StandaloneSettingsContract
         return snapshot;
     }
 
-    internal static StandaloneEditors Review(EvidenceSnapshot snapshot)
-    {
-        bool MatchesContract(string path, string digest) => Matches(snapshot, path, digest);
-        if (snapshot.Binding.AssetName != MfgReleaseAsset.StandaloneName ||
-            !MatchesContract("backend_selection.hpp", Backend) || !MatchesContract("standalone/standalone_main.cpp", Host))
-            return StandaloneEditors.None;
+    internal static StandaloneEditors ReviewedConsumers(EvidenceSnapshot snapshot) =>
+        EvaluateGroups((path,digest) => path is "backend_selection.hpp" or "standalone/standalone_main.cpp"
+            or "advanced_settings.hpp" or "addon.cpp" or "xemfg/native_controls.cpp" || Matches(snapshot,path,digest));
 
+    internal static StandaloneEditors Review(EvidenceSnapshot snapshot, MfgHostCatalogStore? fallback = null)
+    {
+        if (snapshot.Binding.AssetName != MfgReleaseAsset.StandaloneName) return StandaloneEditors.None;
+        var historical = EvaluateGroups((path, digest) => Matches(snapshot, path, digest));
+        var automatic = historical == StandaloneEditors.All ? historical : historical | AdaptiveHostSettings.Evaluate(snapshot);
+        if (automatic == StandaloneEditors.All || fallback is null) return automatic;
+        return automatic | fallback.Applicable(snapshot).Groups;
+    }
+
+    // The catalog can supply reviewed identities, but cannot omit a required consumer.
+    internal static StandaloneEditors EvaluateGroups(Func<string, string, bool> MatchesContract)
+    {
+        if (!MatchesContract("backend_selection.hpp", Backend) || !MatchesContract("standalone/standalone_main.cpp", Host))
+            return StandaloneEditors.None;
         var result = StandaloneEditors.None;
         if (MatchesContract("advanced_settings.hpp", Advanced) &&
             MatchesContract("xemfg/native_ffx.cpp", "601361112DC6B613204FD363C5EAEDFEB7906BB0CB14B4B365FFDD1845778250"))
@@ -124,6 +136,7 @@ internal static class StandaloneSettingsContract
     internal static bool Supports(StandaloneEditors editors, MfgUnlockSettingDefinition definition, string section)
     {
         if (definition.IsUpstreamSource || !definition.RequiresRestart) return false;
+        if (definition.AdaptiveIdentity is {} id) return editors!=StandaloneEditors.None && id=="MFGAdaUnlock.ini|"+section+"|"+definition.Key;
         if (section == "Panel")
             return editors.HasFlag(StandaloneEditors.Panel) && PanelDefinitions.Any(d => d.Key == definition.Key);
         if (section == "DLSSG" && definition.Key == "ForceBorderless")

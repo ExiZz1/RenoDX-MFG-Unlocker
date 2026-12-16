@@ -7,8 +7,8 @@ namespace RenoDXMfgUnlocker;
 
 internal static partial class SettingsContractValidator
 {
-    internal const string PrelaunchEpoch="prelaunch-source-evidence-v1";
-    internal static PrelaunchEligibilityEvidence PrelaunchEvidence(ReviewAnalysisSession session,SemanticAnalysis semantic,SettingsContractObservations storage,CancellationToken token)
+    internal const string PrelaunchEpoch="prelaunch-source-evidence-v2";
+    internal static PrelaunchEligibilityEvidence PrelaunchEvidence(ReviewAnalysisSession session,SemanticAnalysis semantic,SettingsContractObservations storage,IndexedScalarAnalysis indexed,CancellationToken token)
     {
         if(semantic.InputIdentity!=session.InputIdentity||storage.InputIdentity!=session.InputIdentity)throw new InvalidOperationException("PrelaunchSourceIdentityMismatch");
         var boundaries=ConsumerBoundaries(session,storage);var results=new List<PrelaunchSettingEligibilityEvidence>();
@@ -48,7 +48,18 @@ internal static partial class SettingsContractValidator
             foreach(var boundary in requiredConsumers){if(!boundary.Complete)open.Add("PotentialInterveningUIConfigurationEffect:"+boundary.Id);refs.AddRange(boundary.References);}
             if(s.DeclarationEnd is {} end&&s.Sources.Length>0)refs.Add(session.Region(s.Sources[0],end,"PrelaunchDeclaration"));
             var readers=semantic.Readers.Where(r=>r.File==s.File&&r.Section==s.Section&&r.Key==s.Key).ToArray();
-            if(readers.Length==0)open.Add("IndependentApplicationReaderNotResolved");
+            var tableReads = indexed.Reads.Where(r => r.File == s.File && r.Section == s.Section && r.Key == s.Key &&
+                s.Sources.Contains(r.Declaration)).ToArray();
+            if (readers.Length == 0 && tableReads.Length == 0) open.Add("IndependentApplicationReaderNotResolved");
+            if (tableReads.Length > 0)
+            {
+                foreach (var read in tableReads)
+                {
+                    properties.Add($"IndexedReader={read.Reader};Index={read.Enumerator};Ordinal={read.Ordinal}");
+                    refs.Add(session.Region(read.Consumer, read.Consumer, "IndexedOptionReader"));
+                }
+                open.Add("IndexedConsumerFirstUseAndCacheOrderUnverified");
+            }
             var identities=new List<string>();
             foreach(var reader in readers){
                 try{var proof=FixedReader(session,storage,reader,s);identities.Add(proof.Identity);refs.Add(proof.Reference);properties.Add(proof.Property);if(proof.ProcessLatched)open.Add("ProcessLatchedReaderRequiresSeparateStartupApplicabilityContract");}

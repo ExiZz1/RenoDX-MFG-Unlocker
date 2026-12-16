@@ -26,6 +26,18 @@ public partial class MainWindow
 
     private async Task ApplySignedSettingsCatalogAsync(byte[] bytes,byte[] signature)
     {
+        using (var document=System.Text.Json.JsonDocument.Parse(bytes,new(){MaxDepth=20}))
+        if (document.RootElement.EnumerateObject().Any(p=>p.Name.Equals("schema",StringComparison.OrdinalIgnoreCase) && p.Value.ToString()=="2"))
+        {
+            var host=MfgHostCatalog.Verify(bytes,signature);
+            var store=settingsCatalogStore.HostCatalog;
+            if(store.Load()?.Identity==host.Identity){SetMfgText(MfgSettingsStatusText,"Settings catalog is up to date.");return;}
+            if(!ShowThemeConfirmation("Signed RenoDX catalog (fallback)","Standalone · v2 · "+host.Revision+"\n"+PrelaunchPresentation.Sha256Details(host.Identity)))return;
+            store.Import(bytes,signature);
+            InvalidatePrelaunchPlans();
+            await LoadMfgSettingsAsync();
+            return;
+        }
         var candidate=MfgDynamicSettingsCatalog.Verify(bytes,signature);
         var current=signedSettingsBaseline??mfgUnlockSettings.Catalog;
         if(candidate.Revision==current.Revision&&candidate.Identity==current.Identity){SetMfgText(MfgSettingsStatusText,"Settings catalog is up to date.");return;}
@@ -82,11 +94,14 @@ public partial class MainWindow
             _=file.LastWriteTimeUtc;
             var provenance=await Task.Run(()=>{
                 if(!identity.IsCurrent())throw new InvalidDataException("Adaptive6.Stale");
-                var match=AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash,kind).Match?.Binding;
+                var snapshot=AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash,kind).Match;
+                var match=snapshot?.Binding;
                 var binding=match is not null && match.Commit==source.Commit && match.Tag==source.Tag ? match : null;
                 var reason=StandalonePlan.FoundBeside(game.RuntimeExecutable).Any() ? StandaloneSettingsContract.Ambiguous :
                     binding is null ? "The installed binary has no verified official release binding." : null;
-                return (Binding:binding,Reason:reason);
+                var extras = reason is null && game.SelectedApi==ReShadeGraphicsApi.Direct3D12
+                    ? AdaptiveHostSettings.Additional(snapshot,settingsCatalogStore.HostCatalog) : Array.Empty<MfgUnlockSettingDefinition>();
+                return (Binding:binding,Reason:reason,Extras:extras);
             },cancellation.Token);
             if(!HasCurrentExecutable() || StandaloneGame()!=game)return;
             var baseline=signedSettingsBaseline??MfgDynamicSettingsCatalog.BuiltIn;
@@ -94,7 +109,7 @@ public partial class MainWindow
             if(!alreadyApproved)
                 upstreamChanges=approvedUpstreamAnalysis is null?[]:MfgUpstreamSettingsAnalyzer.Compare(approvedUpstreamAnalysis,analysis);
             upstreamAnalysis=analysis;
-            PublishSettingsSource(kind,game,file,identity.Hash,analysis,provenance.Binding,block:provenance.Reason);
+            PublishSettingsSource(kind,game,file,identity.Hash,analysis,provenance.Binding,block:provenance.Reason, extras:provenance.Extras);
             var review=MfgUpstreamApprovalReview.Compare(analysis,baseline,approvedUpstreamSnapshot,approvedUpstreamAnalysis);
             var language=LocalizedPresentation.Language;
             outcome=MfgUpstreamSettingsPresentation.StatusKey(analysis,review.Count,alreadyApproved);
@@ -151,8 +166,12 @@ public partial class MainWindow
         try{
             using var client=new MfgSettingsCatalogUpdateClient();var result=await client.CheckAsync(cancellation.Token);
             cancellation.Token.ThrowIfCancellationRequested();
-            if(result is null)SetMfgText(MfgSettingsStatusText,"No signed RenoDX catalog is available on the configured channel.");
-            else await ApplySignedSettingsCatalogAsync(result.Json,result.Signature);
+            if(result is not null) await ApplySignedSettingsCatalogAsync(result.Json,result.Signature);
+            var host=await client.CheckV2Async(cancellation.Token);
+            cancellation.Token.ThrowIfCancellationRequested();
+            if(host is not null) await ApplySignedSettingsCatalogAsync(host.Json,host.Signature);
+            else if(result is null)SetMfgText(MfgSettingsStatusText,"No signed RenoDX catalog is available on the configured channel.");
+            
         }catch(OperationCanceledException){SetMfgText(MfgSettingsStatusText,"Catalog check cancelled or timed out. Existing settings were preserved.");}
         catch(Exception ex){ShowThemeDialog("Signed RenoDX catalog (fallback)",LocalizedPresentation.Language.Lookup("Catalog check failed. Existing settings and catalog were preserved.")+"\n"+MfgSettingsDisplay.Error(ex.Message,LocalizedPresentation.Language),true);}
         finally{catalogCheckCancellation=null;mfgSettingsBusy=false;UpdateMfgSettingsButtons();}

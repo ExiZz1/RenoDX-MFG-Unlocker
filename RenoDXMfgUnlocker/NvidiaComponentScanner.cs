@@ -13,7 +13,7 @@ public sealed class NvidiaComponentScanner
         "sl.dlss_g.dll",
         "sl.reflex.dll",
         "sl.pcl.dll",
-        "nvngx_dlssg.dll",
+        "nvngx_latewarp.dll", "nvngx_dlssg.dll",
         // Conditional Streamline features documented by NVIDIA's SDK.
         "sl.dlss.dll",
         "nvngx_dlss.dll",

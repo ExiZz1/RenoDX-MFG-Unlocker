@@ -242,17 +242,17 @@ public partial class MainWindow
                 try
                 {
                     if (StandaloneSettingsContract.Observe(game) != file) throw new InvalidDataException("Adaptive6.Stale");
-                    var verified = StandaloneSettingsContract.Review(snapshot);
+                    var verified = StandaloneSettingsContract.Review(snapshot,settingsCatalogStore.HostCatalog);
                     var settings = StandaloneSettingsContract.ReadSettings(game, file,
                         signedSettingsBaseline ?? MfgDynamicSettingsCatalog.ReviewedFallback(), verified);
                     if (!settings.Snapshot.IsSupportedAddonVersion) verified = StandaloneEditors.None;
-                    return (Editors: verified, Reason: verified == StandaloneEditors.None ? StandaloneSettingsContract.Unreviewed : null);
+                    return (Editors: verified, Extras: AdaptiveHostSettings.Additional(snapshot,settingsCatalogStore.HostCatalog), Reason: verified == StandaloneEditors.None ? StandaloneSettingsContract.Unreviewed : null);
                 }
-                catch (InvalidDataException ex) { return (Editors: StandaloneEditors.None, Reason: (string?)ex.Message); }
+                catch (InvalidDataException ex) { return (Editors: StandaloneEditors.None, Extras: Array.Empty<MfgUnlockSettingDefinition>(), Reason: (string?)ex.Message); }
             }, token);
             token.ThrowIfCancellationRequested();
             if (!HasCurrentExecutable() || StandaloneGame() != game) return;
-            PublishSettingsSource(kind, game, fileInfo, file.Artifact.Sha256, analysis, snapshot.Binding, eligibility.Editors, eligibility.Reason);
+            PublishSettingsSource(kind, game, fileInfo, file.Artifact.Sha256, analysis, snapshot.Binding, eligibility.Editors, eligibility.Reason, eligibility.Extras);
             if (settingsStandalone.IsChecked == true) await LoadMfgSettingsAsync();
         }
         catch (OperationCanceledException)
@@ -315,18 +315,21 @@ public partial class MainWindow
         var state = await Task.Run(() =>
         {
             var contracts = StandaloneEditors.None;
+            MfgUnlockSettingDefinition[] extras = [];
             string? reason = null;
             try
             {
                 var observed = StandaloneSettingsContract.Observe(game);
                 if (observed != candidate) throw new InvalidDataException("Adaptive6.Stale");
-                contracts = StandaloneSettingsContract.Review(StandaloneSettingsContract.Bind(store, observed));
+                var bound = StandaloneSettingsContract.Bind(store, observed);
+                contracts = StandaloneSettingsContract.Review(bound,settingsCatalogStore.HostCatalog);
+                if (contracts!=StandaloneEditors.None) extras=AdaptiveHostSettings.Additional(bound,settingsCatalogStore.HostCatalog);
                 if (contracts == StandaloneEditors.None) reason = StandaloneSettingsContract.Unreviewed;
             }
             catch (InvalidDataException ex) { reason = ex.Message; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
             { reason = StandaloneSettingsContract.Provenance; }
-            var (writer, snapshot) = StandaloneSettingsContract.ReadSettings(game, candidate, baseline, contracts);
+            var (writer, snapshot) = StandaloneSettingsContract.ReadSettings(game, candidate, baseline, contracts, extras);
             MfgUnlockSettingsSnapshot? core = null;
             var corePath = Path.Combine(folder, "MFGUnlock-Core.ini");
             try { core = new MfgUnlockSettingsService().ReadStandalone(corePath, root, candidate.Artifact.Version); }
@@ -349,7 +352,7 @@ public partial class MainWindow
             {
                 var saved = setting.IsExplicitlySet ? setting.RawValue! : $"Not set · addon default {setting.EffectiveValue}";
                 var proposed = setting.IsValid ? setting.EffectiveValue : null;
-                if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.Key, out var value) == true) proposed = value;
+                if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.EditId, out var value) == true) proposed = value;
                 var definition = setting.Definition;
                 var section = state.Writer.SectionFor(definition);
                 xeMfgSettingRows.Add(new(definition, saved, proposed, true, QueueMfgEditUpdate)

@@ -174,9 +174,9 @@ internal static class StandalonePhase1Checks
                 [new("MFGAdaUnlock.ini","Fixture",key,key,"", "src/addons/mfgunlock/fixture.hpp", 1, null, "")], true);
         Named<Button>("MfgSourcesSectionButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Call("PublishSettingsSource",MfgAssetKind.Addon,game,addon,new string('A',64), Findings("1.10.1","AddonFinding"),
-            Binding(MfgAssetKind.Addon,"1.10.1",addon), StandaloneEditors.None, null);
+            Binding(MfgAssetKind.Addon,"1.10.1",addon), StandaloneEditors.None, null, null);
         Call("PublishSettingsSource",MfgAssetKind.Standalone,game,proxy,new string('B',64), Findings("9.8.7","StandaloneFinding"),
-            Binding(MfgAssetKind.Standalone,"9.8.7",proxy), StandaloneEditors.GenerationMethod, null);
+            Binding(MfgAssetKind.Standalone,"9.8.7",proxy), StandaloneEditors.GenerationMethod, null, null);
         Named<RadioButton>("SourceReadOnlyTab").IsChecked = true;
         Named<RadioButton>("SourcesAddonMode").IsChecked = true;
         Check(Named<TextBox>("SourceList").Text.Contains("AddonFinding") &&
@@ -250,7 +250,7 @@ internal static class StandalonePhase1Checks
                 Check(modes.Visibility == Visibility.Visible && modes.Children[0] is WrapPanel buttons &&
                     buttons.Children.OfType<Button>().Count(b => b.IsEnabled) == 3 &&
                     ((Border)modes.Children[1]).Tag is GenerationMethodPresentation { SavedXmx: true, SelectedXmx: true },
-                    "Witcher XMX method is missing, disabled or misread in Other.");
+                    $"Witcher XMX method is missing, disabled or misread in Other. {modes.Visibility} {modes.Children.Count} {((TextBlock)window.FindName("MfgSettingsStatusText")).Text} {string.Join(",",modes.Children.OfType<WrapPanel>().SelectMany(p=>p.Children.OfType<Button>()).Select(b=>b.IsEnabled))}");
             }
             finally { window.Close(); }
         });
@@ -671,7 +671,7 @@ internal static class StandalonePhase1Checks
             "Dormant report conferred session or activation authority.");
     }
 
-    private sealed class Fixture : IDisposable
+    internal sealed class Fixture : IDisposable
     {
         private readonly string root = Path.Combine(Path.GetTempPath(), "renodx-alpha1-" + Guid.NewGuid().ToString("N"));
         internal Fixture()

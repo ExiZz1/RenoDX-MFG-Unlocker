@@ -1,10 +1,18 @@
+# RenoDX MFG Unlocker v1.7.1 Stable
+
+- Restored the ten Standalone editors on MFG Unlock 1.13.0, including FidelityFX and the paired generation method.
+- Added 17 settings for verified D3D12 installations of both hosts. These cover 13 Frame Warp preferences, panel scaling, overlay scale, opacity and shortcut.
+- Scoped new settings by INI file, section and key. Preview and Save revalidate the selected host and applicable evidence.
+- Added optional nvngx_latewarp.dll diagnostics. Disk presence, publisher verification and observed loading are reported separately.
+- Added a signed v2 fallback for reviewed contracts while retaining v1 and the protected R2 catalog.
+- Fixed settings validation when the displayed path contains braces.
+
 # v1.7.0
 
 - Added official Standalone release management, installation and recovery.
 - Added separate settings evidence for both hosts and ten verified Standalone editors.
 - Fixed Intel Preview and Commit for a verified Standalone host.
 - Fixed diagnostics tab separation, Core log coverage and compact layout regressions.
-
 # RenoDX MFG Unlocker v1.6.0
 
 Changes since v1.5.2 Stable:

@@ -71,17 +71,18 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
     }
     private string Authority(ImmutableArray<SettingsPlanEdit> edits,AddonTargetEvidence addon,CancellationToken token)
     {
+        MfgUnlockSettingDefinition[]? extras=null;
         var baseline=Baseline();var identities=new List<string>{baseline.Identity};
         if (addon.StandalonePath is { } proxy)
         {
             var binding = evidence.ApplicationBinding(addon.Version, addon.Hash, MfgAssetKind.Standalone).Match?.Binding
                 ?? throw new InvalidDataException(StandaloneSettingsContract.Unavailable);
-            identities.Add(EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(new { Proxy = proxy, binding.Tag, binding.ReleaseId, binding.AssetId, binding.Commit, addon.Hash })));
+            identities.Add(EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(new { Proxy = proxy, addon.HostCatalogId, binding.Tag, binding.ReleaseId, binding.AssetId, binding.Commit, addon.Hash })));
         }
         foreach(var edit in edits){
             if(!edit.Snapshot.IsSupportedAddonVersion||!edit.Writer.SupportsVersion(addon.Version)||!MfgSettingsCapabilityCatalog.TryStableVersion(edit.Snapshot.AddonVersion,out var saved)
                 ||!MfgSettingsCapabilityCatalog.TryStableVersion(addon.Version,out var actual)||saved!=actual)throw new InvalidDataException("Adaptive6.SourceMismatch");
-            foreach(var key in edit.Changes.Keys){token.ThrowIfCancellationRequested();var declared=edit.Snapshot.Settings.SingleOrDefault(s=>s.Definition.Key.Equals(key,StringComparison.OrdinalIgnoreCase))?.Definition
+            foreach(var key in edit.Changes.Keys){token.ThrowIfCancellationRequested();var declared=edit.Snapshot.Settings.SingleOrDefault(s=>s.Definition.EditId.Equals(key,StringComparison.OrdinalIgnoreCase))?.Definition
                     ??throw new InvalidDataException("Adaptive6.ReadOnly");
                 var catalog=baseline;
                 if (addon.StandalonePath is not null && (!edit.Writer.IsStandaloneWriter || declared.IsUpstreamSource))
@@ -92,8 +93,22 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
                 }
                 var canonicalWriter = addon.StandalonePath is null ? new MfgUnlockSettingsService(edit.Writer.ConfigFileName=="MFGAdaUnlock.ini",catalog)
                     : MfgUnlockSettingsService.ForStandalone(baseline, StandaloneEditors.All);
+                if (declared.AdaptiveIdentity is not null)
+                {
+                    if (edit.Writer.ConfigFileName!="MFGAdaUnlock.ini") throw new InvalidDataException("Adaptive6.ReadOnly");
+                    if (extras is null) {
+                    var kind = addon.StandalonePath is null ? MfgAssetKind.Addon : MfgAssetKind.Standalone;
+                    var bound = evidence.ApplicationBinding(addon.Version,addon.Hash,kind).Match
+                        ?? throw new InvalidDataException("Adaptive6.SourceMismatch");
+                    extras=AdaptiveHostSettings.Additional(bound,catalogs.HostCatalog);
+                    identities.Add(EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(bound.Binding)));
+                    }
+                    canonicalWriter.SetAdaptive(extras);
+                }
                 var expected=canonicalWriter.DefinitionsFor(addon.Version)
-                    .SingleOrDefault(d=>d.Key.Equals(key,StringComparison.OrdinalIgnoreCase));
+                    .SingleOrDefault(d=>d.EditId.Equals(key,StringComparison.OrdinalIgnoreCase));
+                if(expected?.ReviewIdentity!=declared.ReviewIdentity)throw new InvalidDataException("Adaptive6.AuthorityChanged");
+                if(declared.ReviewIdentity!=null)identities.Add(declared.ReviewIdentity);
                 if(expected is null||JsonSerializer.Serialize(expected)!=JsonSerializer.Serialize(declared))throw new InvalidDataException("Adaptive6.AuthorityChanged");
             }
         }
@@ -118,6 +133,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
 
     private AddonTargetEvidence SettingsHost(GameContext game, ImmutableArray<SettingsPlanEdit> edits)
     {
+        if (game.SelectedApi!=ReShadeGraphicsApi.Direct3D12 && edits.Any(e=>e.Snapshot.Settings.Any(s=>s.Definition.AdaptiveIdentity!=null && e.Changes.ContainsKey(s.Definition.EditId)))) throw new InvalidDataException("Adaptive6.ReadOnly");
         if (!edits.Any(e => e.Writer.IsStandaloneWriter))
         {
             if (StandalonePlan.FoundBeside(game.RuntimeExecutable).Any()) throw new InvalidDataException(StandaloneSettingsContract.Ambiguous);
@@ -127,14 +143,22 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
             !edits[0].Snapshot.ConfigPath.Equals(Path.Combine(game.RuntimeDirectory, "MFGAdaUnlock.ini"), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Adaptive6.ReadOnly");
         var file = StandaloneSettingsContract.Observe(game);
-        var contracts = StandaloneSettingsContract.Review(StandaloneSettingsContract.Bind(evidence, file));
+        var verified=StandaloneSettingsContract.Bind(evidence,file);
+        var contracts=StandaloneSettingsContract.Review(verified);
+        string? catalogId=null;
+        if(contracts!=StandaloneEditors.All)
+        {
+            var fallback=catalogs.HostCatalog.Applicable(verified);
+            if((fallback.Groups & ~contracts)!=0) catalogId=fallback.Identity;
+            contracts |= fallback.Groups;
+        }
         var edit = edits[0];
         StandaloneSettingsContract.RequireMethodPair(edit.Changes);
         if (edit.Changes.Keys.Any(key => !edit.Snapshot.Settings.Any(setting =>
-                setting.Definition.Key.Equals(key, StringComparison.OrdinalIgnoreCase) &&
+                setting.Definition.EditId.Equals(key, StringComparison.OrdinalIgnoreCase) &&
                 StandaloneSettingsContract.Supports(contracts, setting.Definition, edit.Writer.SectionFor(setting.Definition)))))
             throw new InvalidDataException("Adaptive6.ReadOnly");
-        return new(game.Root, game.RuntimeExecutable, true, file.Artifact.Version, file.Artifact.Sha256) { StandalonePath = file.Path };
+        return new(game.Root, game.RuntimeExecutable, true, file.Artifact.Version, file.Artifact.Sha256) { StandalonePath = file.Path, HostCatalogId=catalogId };
     }
     internal Task<PreparedSettingsSave> PreviewSettingsAsync(PrelaunchTicket ticket,IEnumerable<SettingsPlanEdit> requests,CancellationToken token=default,IPrelaunchAdditionalConstraint? constraint=null)
     {

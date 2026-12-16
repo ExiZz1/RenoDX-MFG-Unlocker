@@ -30,12 +30,28 @@ internal sealed class MfgSettingsCatalogUpdateClient : IDisposable
     }
     internal async Task<DownloadedSettingsCatalog?> CheckAsync(CancellationToken cancellationToken = default)
     {
-        var metadata = await ReadAsync(new(MetadataUrl), 2 * 1024 * 1024, false, true, cancellationToken).ConfigureAwait(false);
+        var result = await DownloadAsync(Tag, JsonName, cancellationToken).ConfigureAwait(false);
+        if (result is null) return null;
+        var (json, signature) = result.Value;
+        return new(json, signature, verify(json, signature));
+    }
+
+    internal async Task<DownloadedHostCatalog?> CheckV2Async(CancellationToken cancellationToken = default)
+    {
+        var result = await DownloadAsync("mfg-settings-catalog-v2", "MFGUnlock.SettingsCatalog.v2.json", cancellationToken).ConfigureAwait(false);
+        if (result is null) return null;
+        var (json, signature) = result.Value;
+        return new(json, signature, MfgHostCatalog.Verify(json, signature));
+    }
+
+    private async Task<(byte[] Json, byte[] Signature)?> DownloadAsync(string tag, string jsonName, CancellationToken cancellationToken)
+    {
+        var metadata = await ReadAsync(new("https://api.github.com/repos/ExiZz1/RenoDX-MFG-Unlocker/releases/tags/" + tag), 2 * 1024 * 1024, false, true, cancellationToken).ConfigureAwait(false);
         if (metadata is null) return null; // An unpublished channel is not a verified update.
         using var doc = JsonDocument.Parse(metadata, new() { MaxDepth = 16 });
         var root = doc.RootElement;
-        if (root.GetProperty("tag_name").GetString() != Tag || root.GetProperty("draft").GetBoolean()
-            || root.GetProperty("html_url").GetString() != RepositoryUrl + "/releases/tag/" + Tag) throw Invalid();
+        if (root.GetProperty("tag_name").GetString() != tag || root.GetProperty("draft").GetBoolean()
+            || root.GetProperty("html_url").GetString() != RepositoryUrl + "/releases/tag/" + tag) throw Invalid();
         var assets = root.GetProperty("assets");
         if (assets.ValueKind != JsonValueKind.Array || assets.GetArrayLength() > 100) throw Invalid();
         (Uri Url, int Size, string? Digest) Asset(string name, int maximum)
@@ -43,7 +59,7 @@ internal sealed class MfgSettingsCatalogUpdateClient : IDisposable
             var matches = assets.EnumerateArray().Where(a => string.Equals(a.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length != 1) throw Invalid();
             var a = matches[0];
-            var expected = RepositoryUrl + "/releases/download/" + Tag + "/" + name;
+            var expected = RepositoryUrl + "/releases/download/" + tag + "/" + name;
             if (a.GetProperty("name").GetString() != name || a.GetProperty("state").GetString() != "uploaded"
                 || a.GetProperty("browser_download_url").GetString() != expected || !a.GetProperty("size").TryGetInt32(out var size) || size < 1 || size > maximum) throw Invalid();
             string? digest = null;
@@ -53,8 +69,8 @@ internal sealed class MfgSettingsCatalogUpdateClient : IDisposable
             }
             return (new(expected), size, digest);
         }
-        var jsonAsset = Asset(JsonName, MfgDynamicSettingsCatalog.MaximumBytes);
-        var sigAsset = Asset(SignatureName, 1024);
+        var jsonAsset = Asset(jsonName, MfgDynamicSettingsCatalog.MaximumBytes);
+        var sigAsset = Asset(jsonName + ".sig", 1024);
         if (sigAsset.Size < 256) throw Invalid();
         async Task<byte[]> Download((Uri Url, int Size, string? Digest) a)
         {
@@ -65,8 +81,7 @@ internal sealed class MfgSettingsCatalogUpdateClient : IDisposable
         var json = await Download(jsonAsset).ConfigureAwait(false);
         var signature = await Download(sigAsset).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        var catalog = verify(json, signature); // Always verify the catalog-specific signature, even when API digest is present.
-        return new(json, signature, catalog);
+        return (json, signature);
     }
     private async Task<byte[]?> ReadAsync(Uri initial, int maximum, bool redirects, bool missingAllowed, CancellationToken token)
     {

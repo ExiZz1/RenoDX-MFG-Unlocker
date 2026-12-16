@@ -99,7 +99,7 @@ public partial class MainWindow : Window
         InitializeUpstreamReleaseNotice();
         StateChanged += (_, _) => RefreshWindowCommandLanguage();
         streamlineLocalArchiveValidator = new StreamlineLocalArchiveValidator(streamlineDownloads.DownloadsDirectory);
-        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.7.0";
+        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.7.1";
         AppVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         AboutVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         ApplicationReleaseStatus.Apply(HomeReleaseBadge,HomeReleaseStatusText,appVersion);
@@ -1044,6 +1044,15 @@ public partial class MainWindow : Window
                     settingsCatalogError=error.Message; // Legacy writer authority is unchanged; invalid data grants nothing.
                 }
             }
+            MfgUnlockSettingDefinition[] additional=[];
+            if (ReShadeApi == ReShadeGraphicsApi.Direct3D12 && identity.Exists)
+            {
+                try { additional=await Task.Run(() => AdaptiveHostSettings.Additional(AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash).Match,settingsCatalogStore.HostCatalog)); }
+                catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
+                { settingsCatalogError=ex.Message; }
+            }
+            if (revision!=mfgLoadRevision || !SamePath(exe,selectedExe)) return;
+            xeMfgSettings.SetAdaptive(additional);
             var snapshots=await Task.Run(()=>new[]{mfgUnlockSettings.Load(Path.Combine(Path.GetDirectoryName(exe)!,"ReShade.ini"),root,identity.Version),xeMfgSettings.Load(Path.Combine(Path.GetDirectoryName(exe)!,"MFGAdaUnlock.ini"),root,identity.Version)});
             if(revision != mfgLoadRevision || !string.Equals(exe,selectedExe,StringComparison.OrdinalIgnoreCase)||!HasCurrentExecutable())return;
             if(!identity.IsCurrent())throw new InvalidDataException("The addon changed after Preview.");
@@ -1060,7 +1069,7 @@ public partial class MainWindow : Window
                 foreach(var setting in snapshot.Settings){
                     var saved=setting.IsExplicitlySet?(setting.IsValid?setting.RawValue!:$"Invalid value · {setting.RawValue}"):$"Not set · addon default {setting.EffectiveValue}";
                     var proposed = setting.IsValid ? setting.EffectiveValue : null;
-                    if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.Key, out var edit) == true)
+                    if (setting.IsValid && draft?.Changes.TryGetValue(setting.Definition.EditId, out var edit) == true)
                         proposed = edit;
                     rows.Add(new MfgUnlockSettingRow(setting.Definition,saved,proposed,snapshot.IsSupportedAddonVersion&&setting.IsValid&&closed,QueueMfgEditUpdate){State=setting,Group=mfgSettingsGroups.For(service.ConfigFileName,setting.Definition),IsExpanded=settingsExpansion.GetValueOrDefault(exe+"|"+setting.Definition.Key),Details=SettingDetails(setting.Definition,service.ConfigFileName,service.SectionFor(setting.Definition)),HelpSections=MainWindow.HelpSections(setting.Definition,service.ConfigFileName,service.SectionFor(setting.Definition))});
                 }
@@ -1124,7 +1133,7 @@ public partial class MainWindow : Window
         if(AnyFileOperationBusy)return;
         lastPrelaunchSettings=null;
         if(mfgSettingsExePath is {} draftExe)mfgDrafts.Remove(draftExe);
-        foreach(var doc in mfgSettingsDocuments)foreach(var row in doc.Rows){var setting=doc.Snapshot.Settings.First(s=>s.Definition.Key==row.Definition.Key);row.ProposedValue=setting.IsValid?setting.EffectiveValue:null;}
+        foreach(var doc in mfgSettingsDocuments)foreach(var row in doc.Rows){var setting=doc.Snapshot.Settings.First(s=>s.Definition.EditId==row.Definition.EditId);row.ProposedValue=setting.IsValid?setting.EffectiveValue:null;}
         SetMfgText(MfgSettingsStatusText,"Unsaved changes discarded. Values shown are saved configuration values, not live runtime state.");UpdateMfgSettingsButtons();
     }
     private async void MfgSettingsSave_Click(object sender, RoutedEventArgs e) => await SaveMfgSettingsAsync(confirm: true);
@@ -1140,7 +1149,7 @@ public partial class MainWindow : Window
             : !StandalonePlan.FoundBeside(exe).Any()&&File.Exists(addon)&&(File.GetAttributes(addon)&FileAttributes.ReparsePoint)==0&&MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addon))==addonHash);}catch{return false;}}
         var edits=PendingMfgEdits();
         if(edits.Length==0)return false;
-        var details=string.Join("\n",edits.SelectMany(e=>e.Changes.Select(c=>e.Doc.Service.ConfigFileName+" · ["+e.Doc.Service.SectionFor(e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).Definition)+"] "+c.Key+": "+e.Doc.Snapshot.Settings.First(s=>s.Definition.Key==c.Key).EffectiveValue+" → "+c.Value)));
+        var details=string.Join("\n",edits.SelectMany(e=>e.Changes.Select(c=>e.Doc.Service.ConfigFileName+" · ["+e.Doc.Service.SectionFor(e.Doc.Snapshot.Settings.First(s=>s.Definition.EditId==c.Key).Definition)+"] "+e.Doc.Snapshot.Settings.First(s=>s.Definition.EditId==c.Key).Definition.Key+": "+e.Doc.Snapshot.Settings.First(s=>s.Definition.EditId==c.Key).EffectiveValue+" → "+c.Value)));
         if(!CanWrite()){SetMfgText(MfgSettingsStatusText,"Close the game and reload the confirmed addon before saving.");return false;}
         mfgSettingsBusy=true;UpdateMfgSettingsButtons();
         try{

@@ -73,19 +73,24 @@ public sealed class MfgDynamicSettingsCatalog
     internal static MfgDynamicSettingsCatalog Verify(byte[] json, byte[] signature, IReadOnlyDictionary<string, string>? trustedKeys = null)
     {
         if (json.Length is 0 or > MaximumBytes || signature.Length is < 256 or > 1024) throw Invalid();
-        var document = Parse(json);
-        if (string.IsNullOrEmpty(document.KeyId) || document.KeyId.Length > 64) throw Invalid();
-        if (!(trustedKeys ?? SelfUpdateTrust.Keys).TryGetValue(document.KeyId, out var key)) throw Invalid();
-        using var rsa = RSA.Create();
-        var spki = Convert.FromBase64String(key);
-        rsa.ImportSubjectPublicKeyInfo(spki, out var used);
-        byte[] signedData = [..SignatureDomain, ..json];
-        if (used != spki.Length || rsa.KeySize < 2048 || !rsa.VerifyData(signedData, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss)) throw Invalid();
+        var document = Parse<MfgCatalogDocument>(json);
+        Authenticate(json, signature, document.KeyId, SignatureDomain, trustedKeys);
         var result=Create(document, Convert.ToHexString(SHA256.HashData(json)));
         result.ownerAuthenticated=trustedKeys is null;
         return result;
     }
-    private static MfgCatalogDocument Parse(byte[] json)
+    internal static void Authenticate(byte[] json, byte[] signature, string keyId, ReadOnlySpan<byte> domain,
+        IReadOnlyDictionary<string,string>? trustedKeys)
+    {
+        if (string.IsNullOrEmpty(keyId) || keyId.Length > 64) throw Invalid();
+        if (!(trustedKeys ?? SelfUpdateTrust.Keys).TryGetValue(keyId, out var key)) throw Invalid();
+        using var rsa = RSA.Create();
+        var spki = Convert.FromBase64String(key);
+        rsa.ImportSubjectPublicKeyInfo(spki, out var used);
+        byte[] signedData = [..domain, ..json];
+        if (used != spki.Length || rsa.KeySize < 2048 || !rsa.VerifyData(signedData, signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pss)) throw Invalid();
+    }
+    internal static T Parse<T>(byte[] json) where T : class
     {
         if (json.Length is 0 or > MaximumBytes) throw Invalid();
         using var parsed = JsonDocument.Parse(json, new() { MaxDepth = 16 });
@@ -98,14 +103,16 @@ public sealed class MfgDynamicSettingsCatalog
             } else if (node.ValueKind == JsonValueKind.Array) foreach (var item in node.EnumerateArray()) Unique(item);
         }
         Unique(parsed.RootElement);
-        return JsonSerializer.Deserialize<MfgCatalogDocument>(json, JsonOptions) ?? throw Invalid();
+        return JsonSerializer.Deserialize<T>(json, JsonOptions) ?? throw Invalid();
     }
     private static MfgDynamicSettingsCatalog LoadBuiltIn()
     {
         using var stream = typeof(MfgDynamicSettingsCatalog).Assembly.GetManifestResourceStream("RenoDXMfgUnlocker.SettingsCatalog.builtin.json") ?? throw Invalid();
         using var memory = new MemoryStream(); stream.CopyTo(memory);
-        return Create(Parse(memory.ToArray()), "builtin-v1");
+        return Create(Parse<MfgCatalogDocument>(memory.ToArray()), "builtin-v1");
     }
+    internal static MfgDynamicSettingsCatalog ValidateHostScalar(MfgCatalogEntry entry) =>
+        Create(new(1,Purpose,"host-scalar",1,[entry]),"validated-scalar");
     private static MfgDynamicSettingsCatalog Create(MfgCatalogDocument document, string identity)
     {
         if (document.Schema != 1 || document.Purpose != Purpose || document.Revision is < 1 or > 1000000000 || document.Entries is null || document.Entries.Length > 128) throw Invalid();
@@ -182,6 +189,7 @@ public sealed class MfgDynamicSettingsCatalog
 /// <summary>Immutable, signed revisions in application storage. Never downloads, installs or evaluates code.</summary>
 internal sealed class MfgSettingsCatalogStore(string root, IReadOnlyDictionary<string,string>? verificationKeys = null)
 {
+    internal MfgHostCatalogStore HostCatalog => new(root);
     internal static string UserRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "RenoDX MFG Unlocker", "SettingsCatalogs");
     private void Safe(string path) => StreamlineStagingEvidenceService.EnsureNoReparsePoints(Path.GetPathRoot(Path.GetFullPath(root))!, path);
     internal MfgDynamicSettingsCatalog Load()

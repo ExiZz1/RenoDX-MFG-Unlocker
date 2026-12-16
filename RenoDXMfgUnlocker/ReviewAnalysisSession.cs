@@ -64,7 +64,8 @@ internal sealed class ReviewAnalysisSession
             if(prelaunchSettings is not null)return prelaunchSettings;
             semantics??=AdaptiveSemanticAnalyzer.Analyze(Source,cancellation,Index);
             settingsContracts??=SettingsContractValidator.Analyze(this,semantics,cancellation);
-            return prelaunchSettings=SettingsContractValidator.PrelaunchEvidence(this,semantics,settingsContracts,cancellation);
+            indexedScalars ??= SettingsContractValidator.AnalyzeIndexedScalars(this, semantics, settingsContracts);
+            return prelaunchSettings=SettingsContractValidator.PrelaunchEvidence(this,semantics,settingsContracts,indexedScalars,cancellation);
         }finally{gate.Release();}
     }
     internal SemanticAnalysis Semantics(CancellationToken cancellation=default){

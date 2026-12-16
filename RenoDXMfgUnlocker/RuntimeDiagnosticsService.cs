@@ -164,6 +164,17 @@ public sealed class RuntimeDiagnosticsService
             Notice("The file inventory may be incomplete.",ex.Message,HostedStreamlineFolder,RuntimeMessageSeverity.Warning);
         }
         var found=inventory.Where(e=>e.Status=="Found" && !e.IsBackup).ToArray();
+        const string warpName="nvngx_latewarp.dll";
+        var warp=found.Where(e=>e.Name.Equals(warpName,StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(warp.Length==0) messages.Add(new(RuntimeMessageSeverity.Information,"Optional Frame Warp runtime not detected.",warpName));
+        foreach(var item in warp.Take(8))
+        {
+            token.ThrowIfCancellationRequested();
+            var signature=NvidiaSdkManualManager.Inspect(item.Path,false).Signature;
+            var loaded=observedModules.Contains(item.Path,StringComparer.OrdinalIgnoreCase);
+            messages.Add(new(RuntimeMessageSeverity.Information,loaded ? "Frame Warp module observed. Activity unverified." : "Frame Warp file found. Loading unverified.",
+                warpName,signature+"\n"+item.Path));
+        }
         var dllCount=found.Count(e=>e.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase));
         var configEvidence=new List<string>();
         try {
