@@ -217,6 +217,7 @@ public partial class MainWindow
         IReadOnlyList<RecoverySettingChange> changes = [];
         MfgHistoryEntry? history = null;
         BackupTransactionTarget? recordedTarget = null;
+        ConfigMerge? selective=null;
         var selectionRevision = 0;
         var blockedByNewerSave = false;
         var operationError = "";
@@ -269,7 +270,9 @@ public partial class MainWindow
             if (selected.Files.Any(file => RecoveryDescription.IsConfig(file.RelativeTargetPath)))
             {
                 body.Children.Add(PageSectionHeading("Configuration changes", "Icon_tune"));
-                body.Children.Add(ToolText("This restores whole configuration files from the selected save, including settings outside the history list."));
+                if(selective is {} edit){
+                    body.Children.Add(ToolText(language.Lookup(edit.Conflict?"Changed again. Review these keys before restoring.":"Restore changed values only")+ "\n"+edit.Summary));
+                }else body.Children.Add(ToolText("This restores whole configuration files from the selected save, including settings outside the history list."));
                 if (changes.Count == 0) body.Children.Add(ToolText("Verified setting changes unavailable"));
                 foreach (var change in changes)
                 {
@@ -285,13 +288,14 @@ public partial class MainWindow
             body.Children.Add(PageSectionHeading("Affected transaction files", "Icon_sources"));
             body.Children.Add(RestorePreviewContent(selected, root, this, scrollContent: false, showStatus: false));
             detail.Content = body;
-            restore.IsEnabled = choiceMatches && !recoveryBusy && selected.CanRestore && HistoryAllows(selected) && RecordedTargetMatches(recordedTarget) && !blockedByNewerSave &&
+            if(selective is {Conflict:false})restore.Content=language.Lookup("Restore changed values only");
+            restore.IsEnabled = choiceMatches && !recoveryBusy && (selected.CanRestore||selective is {Conflict:false}) && HistoryAllows(selected) && RecordedTargetMatches(recordedTarget) && !blockedByNewerSave &&
                 currentExecutable && !running;
             status.Text = operationError.Length > 0 ? operationError :
                 blockedByNewerSave ? BackupRestoreService.NewerHistory : !HistoryAllows(selected) || !RecordedTargetMatches(recordedTarget)
                 ? "Select the same game and close it before restoring files."
                 : !currentExecutable ? "Select a game and its executable on Home first."
-                : running ? runningReason : RestoreSummary(selected, language);
+                : running ? runningReason : selective!=null?language.Lookup(selective.Conflict?"Changed again. Review these keys before restoring.":"Restore changed values only"):RestoreSummary(selected, language);
             LocalizedPresentation.RefreshGeneratedItems(body);
         }
 
@@ -372,14 +376,17 @@ public partial class MainWindow
                     var fresh = service.PreviewRestore(root, info.TransactionId);
                     var updates = fresh.ManifestVerified && fresh.Files.Any(file => RecoveryDescription.IsConfig(file.RelativeTargetPath))
                         ? ReadChanges(info.TransactionId, version, main, xe) : [];
-                    var newer = fresh.ManifestVerified && fresh.CanRestore && fresh.Files.Any(file => RecoveryDescription.IsConfig(file.RelativeTargetPath)) &&
+                    var newer = fresh.ManifestVerified && fresh.Files.Any(file => RecoveryDescription.IsConfig(file.RelativeTargetPath)) &&
                         service.HasNewerOverlappingTransaction(root, fresh.TransactionId);
                     var target = fresh.ManifestVerified ? service.ReadRecoveryTarget(root, fresh.TransactionId) : null;
-                    return (fresh, updates, newer, target);
+                    var merge=fresh.ManifestVerified&&!newer&&!fresh.CanRestore&&exe!=null&&target!=null&&fresh.Files.Any(f=>RecoveryDescription.IsConfig(f.RelativeTargetPath))
+                        ?service.PreviewMerge(root,info.TransactionId,exe):null;
+                    return (fresh, updates, newer, target,merge);
                 });
                 if (!IsCurrent() || revision != selectionRevision) return;
                 preview = data.fresh;
-                recoveryPlan=exe is not null&&data.fresh.Files.Count<=AdaptiveInstallationPlanner.MaximumActions?await PrepareRestorePlanAsync(root,exe,service,info.TransactionId):null;
+                selective=data.merge;
+                recoveryPlan=data.fresh.CanRestore&&exe is not null&&data.fresh.Files.Count<=AdaptiveInstallationPlanner.MaximumActions?await PrepareRestorePlanAsync(root,exe,service,info.TransactionId):null;
                 if(!IsCurrent()||revision!=selectionRevision)return;
                 changes = data.updates;
                 blockedByNewerSave = data.newer;
@@ -407,7 +414,7 @@ public partial class MainWindow
         };
         restore.Click += async (_, _) =>
         {
-            if (LanguageChangeBlocked || !IsCurrent() || exe is null || preview is not { CanRestore: true } selected ||
+            if (LanguageChangeBlocked || !IsCurrent() || exe is null || preview is not {} selected || !selected.CanRestore&&selective is not {Conflict:false} ||
                 !HistoryAllows(selected) || !RecordedTargetMatches(recordedTarget) || blockedByNewerSave) return;
             recoveryBusy = true;
             operationError = "";
@@ -416,6 +423,16 @@ public partial class MainWindow
             try
             {
                 var fresh = await Task.Run(() => service.PreviewRestore(root, selected.TransactionId));
+                if(selective is {Conflict:false} edit&&edit.Transaction==selected.TransactionId){
+                    var version=selectionRevision;
+                    if(!fresh.ManifestVerified||fresh.CanRestore||!IsCurrent()||!HistoryAllows(fresh)||preview!=selected||
+                       !ShowThemeConfirmation(LocalizedPresentation.Language.Lookup("Restore changed values only"),Path.Combine(root,edit.Target)+"\n\n"+edit.Summary,this))return;
+                    attempted=true;
+                    var merged=await Task.Run(()=>service.CommitMerge(root,exe,edit,()=>Dispatcher.Invoke(()=>IsCurrent()&&HasCurrentExecutable()&&selectionRevision==version)));
+                    RefreshStandaloneObservation();
+                    await Load(merged.TransactionId);
+                    return;
+                }
                 var homeChoice = fresh.TransactionId == standaloneChoice?.TransactionId ? standaloneChoice : null;
                 if (!fresh.CanRestore || !HistoryAllows(fresh) ||
                     homeChoice is not null && StandaloneRestoreChoice.Read(fresh, homeChoice.RelativeTarget) != homeChoice)
@@ -438,7 +455,7 @@ public partial class MainWindow
                     : await service.RestoreWithContextAsync(root, selected.TransactionId,
                         () => Dispatcher.Invoke(() => contextRevision == standaloneRevision && IsCurrent() && HasCurrentExecutable()));
                 Log("Restore transaction completed: " + result.TransactionId + " · " + result.Status);
-                RefreshStandaloneObservation();
+                RequestAddonInspection();RefreshStandaloneObservation();
                 await Load(selected.TransactionId);
             }
             catch (Exception ex)

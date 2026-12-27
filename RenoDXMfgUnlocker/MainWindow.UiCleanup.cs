@@ -177,10 +177,32 @@ public partial class MainWindow
     ];
     private void SettingsDetails_Expanded(object sender,RoutedEventArgs e){if(sender is FrameworkElement element)LocalizedPresentation.RefreshGeneratedItems(element);}
     private void MaximizeRestore_Click(object sender,RoutedEventArgs e)=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
+    private void AboutRepo_Click(object sender,RoutedEventArgs e)=>OpenExternalLink(FeedbackLinks.Repository);
     private void PopulateAboutFeatures()
     {
-        foreach(var pair in AboutFeatureCatalog.Features){
-            var body=new StackPanel();var heading=ToolText(pair.Item1,15);heading.FontWeight=FontWeights.SemiBold;heading.Foreground=SetupWizardView.Brush("#C8ADF1");body.Children.Add(heading);body.Children.Add(ToolText(pair.Item2));var card=SetupWizardView.Card(body,16);card.Margin=new Thickness(0,0,10,10);AboutFeaturesPanel.Children.Add(card);
+        string[] shapes=[
+            "M10,4 H4 V16 H16 V4 H10 V1 M7,1 V4 M13,1 V4 M7,16 V19 M13,16 V19 M1,7 H4 M1,13 H4 M16,7 H19 M16,13 H19 M8,8 H12 V12 H8 Z",
+            "M1,6 L10,2 19,6 10,10 Z M1,10 L10,14 19,10 M1,14 L10,18 19,14",
+            "M2,3 H18 V15 H2 Z M10,15 V19 M6,19 H14",
+            "M10,1 L18,5 V15 L10,19 2,15 V5 Z M2,5 L10,10 18,5 M10,10 V19",
+            "M10,1 L18,4 V10 Q17,16 10,19 Q3,16 2,10 V4 Z M6,10 L9,13 14,7",
+            "M2,2 V18 M6,2 V18 M10,3 L14,18 M14,3 L18,18",
+            "M2,2 H18 V18 H2 Z M2,10 H6 L8,6 12,14 14,10 H18",
+            "M1,4 H12 M6,1 V4 M10,4 Q9,10 2,13 M4,6 L9,12 M10,18 L15,7 19,18 M12,14 H18"];
+        foreach(var (label,description) in AboutFeatureCatalog.Features){
+            var row=new DockPanel{Margin=new Thickness(0,4,12,4)};
+            row.Children.Add(new System.Windows.Shapes.Path{Data=Geometry.Parse(shapes[AboutFeaturesPanel.Children.Count]),Stroke=SetupWizardView.Brush("#BD9BFF"),StrokeThickness=1.5,StrokeLineJoin=PenLineJoin.Round,Width=21,Height=21,VerticalAlignment=VerticalAlignment.Top,Margin=new Thickness(0,1,8,0)});
+            var stack=new StackPanel();
+            var heading=ToolText(label,14);
+            heading.FontWeight=FontWeights.SemiBold;
+            heading.Margin=new Thickness(0);
+            stack.Children.Add(heading);
+            var body=ToolText(description);
+            body.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+            body.Margin=new Thickness(0,3,0,0);
+            stack.Children.Add(body);
+            row.Children.Add(stack);
+            AboutFeaturesPanel.Children.Add(row);
         }
     }
 }

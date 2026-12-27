@@ -108,9 +108,20 @@ public sealed class RuntimeDiagnosticsService
             warnings.Add((component is null ? "" : component + ": ") + details);
             messages.Add(new(severity, summary, component, details));
         }
+        bool x86=false;
+        try{x86=GameKit.X86(executable);}
+        catch(Exception ex)when(ex is BadImageFormatException or IOException or UnauthorizedAccessException or InvalidDataException){ /* No architecture evidence */ }
+        if(x86){
+            var folder32=Path.GetDirectoryName(executable)!;
+            var files=new[]{"vulkan-1.dll","d3d9.dll","dxgi.dll","d3d11.dll",Path.Combine(GameKit.Helper,"MFGUnlockHelper64.exe")}
+                .Concat(HostedStreamlineInstaller.Files.Concat(new[]{"sl.dlss.dll","nvngx_dlss.dll"}).Distinct()
+                    .Select(n=>Path.Combine(GameKit.Helper,HostedStreamlineInstaller.Folder,n)))
+                .Where(n=>File.Exists(Path.Combine(folder32,n))).ToArray();
+            if(files.Length>0)messages.Add(new(RuntimeMessageSeverity.Information,"On disk","x86",string.Join("\n",files)));
+        }
         foreach(var folder in new[]{Path.GetDirectoryName(executable)!,Path.Combine(Path.GetDirectoryName(executable)!,"_storage_")})
-        foreach(var name in new[]{"ReShade.log","MFGAdaUnlock-XeMFG.log","MFGUnlock-Core.log"}) {
-            if (name == "MFGUnlock-Core.log" && !string.Equals(folder, Path.GetDirectoryName(executable), StringComparison.OrdinalIgnoreCase)) continue;
+        foreach(var name in new[]{"ReShade.log","MFGAdaUnlock-XeMFG.log","MFGUnlock-Core.log","MFGUnlock32.log","MFGUnlock-Helper64/MFGUnlock-Core.log"}) {
+            if (name != "ReShade.log" && name != "MFGAdaUnlock-XeMFG.log" && !string.Equals(folder, Path.GetDirectoryName(executable), StringComparison.OrdinalIgnoreCase)) continue;
             token.ThrowIfCancellationRequested();var path=Path.Combine(folder,name);
             try {
                 StreamlineStagingEvidenceService.EnsureNoReparsePoints(gameRoot,path);
@@ -288,7 +299,26 @@ public sealed class RuntimeDiagnosticsService
         var jsonSessions=new List<(RuntimeLogInput Log,JsonElement Header,JsonElement[] Events)>();
         foreach(var log in logs) {
             if(log.Text.Length>MaxLogBytes){LogNotice("Log exceeds parse limit: "+log.Path, log);continue;}
+            if(Path.GetFileName(log.Path).Equals("MFGUnlock-Core.log",StringComparison.OrdinalIgnoreCase)&&
+                Path.GetFileName(Path.GetDirectoryName(log.Path))!=GameKit.Helper){
+                foreach(var marker in new[]{"SCENEFEED_CARD chain 0: api=d3d11","SCENEFEED_LIVE"}){
+                    var line=log.Text.Split('\n').LastOrDefault(x=>x.Contains(marker,StringComparison.OrdinalIgnoreCase));
+                    if(line!=null&&(marker!="SCENEFEED_LIVE"||line.Contains("bridge=1 d3d12=1")))
+                        messages.Add(new(RuntimeMessageSeverity.Information,marker=="SCENEFEED_LIVE"?"Scene Feed log · D3D12 bridge":"Scene Feed log · D3D11 swap chain",Path.GetFileName(log.Path),line.Trim()[..Math.Min(256,line.Trim().Length)]));
+                }
+            }
             if(Path.GetFileName(log.Path).Equals("ReShade.log",StringComparison.OrdinalIgnoreCase)) { reshadeLogs.Add(log);continue; }
+            if(Path.GetFileName(log.Path).Equals("MFGUnlock32.log",StringComparison.OrdinalIgnoreCase)||
+                Path.GetFileName(Path.GetDirectoryName(log.Path))==GameKit.Helper){
+                messages.Add(new(RuntimeMessageSeverity.Information,"Helper64 log found. Session and activation are unverified.",Path.GetFileName(log.Path),null));
+                if(Path.GetFileName(log.Path).Equals("MFGUnlock32.log",StringComparison.OrdinalIgnoreCase)){
+                    if(log.Text.Contains("no_folder")||log.Text.Contains("missing_"))
+                        messages.Add(new(RuntimeMessageSeverity.Warning,"Check the Streamline files in the Helper64 folder.",Path.GetFileName(log.Path),null));
+                    if(log.Text.Contains("the 64-bit helper ended before it was ready",StringComparison.OrdinalIgnoreCase))
+                        messages.Add(new(RuntimeMessageSeverity.Warning,"Helper64 stopped early. Check AddFrameGeneration and Windows Protection history.",Path.GetFileName(log.Path),null));
+                }
+                continue;
+            }
             if (Path.GetFileName(log.Path).Equals("MFGUnlock-Core.log", StringComparison.OrdinalIgnoreCase))
             {
                 var lines = log.Text.Split('\n');

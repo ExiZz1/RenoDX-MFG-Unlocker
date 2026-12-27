@@ -7,7 +7,7 @@ namespace RenoDXMfgUnlocker;
 public partial class MainWindow
 {
     private MfgAssetKind homeAssetKind;
-    private readonly MfgReleaseViewState[] homeReleaseViews = [new(MfgAssetKind.Addon), new(MfgAssetKind.Standalone)];
+    private readonly MfgReleaseViewState[] homeReleaseViews = [new(MfgAssetKind.Addon), new(MfgAssetKind.Standalone),new(MfgAssetKind.Helper)];
     private MfgReleaseViewState HomeReleaseView => homeReleaseViews[(int)homeAssetKind];
     private bool changingHomeReleaseView, releasesLoading;
     private int standaloneRevision, homeAssetSelectionRevision;
@@ -15,7 +15,7 @@ public partial class MainWindow
     private readonly Dictionary<string, (string Executable, StandaloneFile[] Files)> libraryStandalone = new(StringComparer.OrdinalIgnoreCase);
 
     private sealed record StandaloneHomeObservation(StandaloneFile[] Files, ReleaseBinding? Official,
-        ManagedStandalone? Managed, string? Conflict, bool Unsafe, StandaloneRestoreChoice? Recovery = null);
+        ManagedStandalone? Managed, string? Conflict, bool Unsafe, StandaloneRestoreChoice? Recovery = null,string Detail="",string? Companion=null);
 
     private GameContext StandaloneGame()
     {
@@ -27,8 +27,10 @@ public partial class MainWindow
 
     private void HomeMode_Checked(object sender, RoutedEventArgs e)
     {
-        if (HomeProxySlot is null || SearchBox is null) return;
-        homeAssetKind = ReferenceEquals(sender, HomeStandaloneMode) ? MfgAssetKind.Standalone : MfgAssetKind.Addon;
+        if (HomeProxySlot is null || SearchBox is null || SceneSelect is null) return;
+        if(IsLoaded&&HasCurrentExecutable())autoRoutePending=false;
+        SceneSelect.IsChecked=false;ChooseVersion.IsChecked=false;
+        homeAssetKind = ReferenceEquals(sender,HomeKitMode)?MfgAssetKind.Helper:ReferenceEquals(sender, HomeStandaloneMode) ? MfgAssetKind.Standalone : MfgAssetKind.Addon;
         SearchBox.Text = HomeReleaseView.Query;
         FilterReleases();
         RefreshStandaloneObservation();
@@ -38,40 +40,53 @@ public partial class MainWindow
 
     private async void RefreshStandaloneObservation()
     {
-        var revision = ++standaloneRevision;
-        standaloneHome = null;
+        homeInspection?.Cancel();
+        using var inspection=new CancellationTokenSource();
+        homeInspection=inspection;
+        var revision = ++standaloneRevision;manualOfficial=false;kitInstalledApi=null;sceneSummary=null;selectedHostTag=null;
+        standaloneHome = null;architecture=null;kitTransaction=null;kitStatus="";
         RenderStandaloneControls();
-        if (HomeProxySlot?.SelectedItem is not string slot || !HasCurrentExecutable()) return;
+        if (HomeProxySlot?.SelectedItem is not string slot || !HasCurrentExecutable()){homeInspection=null;return;}
         try
         {
             var game = StandaloneGame();
+            await Task.Delay(85,inspection.Token);
+            if(revision!=standaloneRevision)return;
             var evidence = AdaptiveStore;
             var backup = CreateBackupService(game.Root);
+            _ = InspectArchitecture(revision,game,backup);
             var found = await Task.Run(() =>
             {
                 var target = Path.Combine(game.RuntimeDirectory, slot);
                 var files = StandalonePlan.FoundBeside(game.RuntimeExecutable).ToArray();
                 var selected = files.FirstOrDefault(f => SamePath(f.Path, target));
+                inspection.Token.ThrowIfCancellationRequested();
                 var binding = files.Length == 1 ? evidence.ApplicationBinding(files[0].Artifact.Version, files[0].Artifact.Sha256, MfgAssetKind.Standalone).Match?.Binding : null;
                 var managed = selected is null ? null : backup.FindManagedStandalone(game, Path.GetRelativePath(game.Root, selected.Path).Replace('\\', '/'), selected.Artifact.Sha256);
+                inspection.Token.ThrowIfCancellationRequested();
                 var conflict = StandalonePlan.Conflicts(game, target).FirstOrDefault();
                 if (conflict is null && (Directory.Exists(target) || File.Exists(target) && managed is null)) conflict = target;
                 var recovery = managed is null ? null : StandaloneRestoreChoice.Read(backup.PreviewRestore(game.Root, managed.TransactionId),
                     Path.GetRelativePath(game.Root, target).Replace('\\', '/'));
-                return new StandaloneHomeObservation(files, binding, managed, conflict, false, recovery);
+                return new StandaloneHomeObservation(files, binding, managed, conflict, false, recovery,
+                    conflict!=null && !files.Any(f=>SamePath(f.Path,conflict))?GameKit.ProxyHint(conflict):"",StandalonePlan.Companion(game,target));
             });
             if (revision == standaloneRevision)
             {
                 standaloneHome = found;
+
                 libraryStandalone[game.Root] = (game.RuntimeExecutable, found.Files);
             }
         }
+        catch(OperationCanceledException){return;}
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
         {
             if (revision == standaloneRevision) standaloneHome = new([], null, null, null, true);
         }
         if (revision == standaloneRevision)
         {
+            homeInspection=null;
+            CompleteRoute();
             RenderShellGameContextCore(requestInspection: false);
             if (GameLibraryPage.Visibility == Visibility.Visible) RefreshLibrary();
         }
@@ -82,8 +97,11 @@ public partial class MainWindow
         if (HomeStandaloneOptions is null || HomeAssetStatus is null || InstallButton is null) return;
         var l = LocalizedPresentation.Language;
         var standalone = homeAssetKind == MfgAssetKind.Standalone;
+        manualOfficial=standaloneHome is {Managed:null,Files.Length:1} checkedHome&&checkedHome.Conflict==checkedHome.Files[0].Path&&
+            allReleases.Count(r=>r.Asset.Kind==MfgAssetKind.Standalone&&!r.Asset.Prerelease&&
+                r.Asset.Digest.Equals("sha256:"+checkedHome.Files[0].Artifact.Sha256,StringComparison.OrdinalIgnoreCase))==1;
         HomeStandaloneOptions.Visibility = standalone ? Visibility.Visible : Visibility.Collapsed;
-        HomeRemoveAddon.Visibility = !standalone && HasCurrentExecutable() && File.Exists(AddonTargetEvidence.AddonPath(selectedExe!))
+        HomeRemoveAddon.Visibility = homeAssetKind==MfgAssetKind.Addon && HasCurrentExecutable() && File.Exists(AddonTargetEvidence.AddonPath(selectedExe!))
             ? Visibility.Visible : Visibility.Collapsed;
         HomeRemoveAddon.IsEnabled = !AnyFileOperationBusy;
         ReleaseSubhead.Text = l.Lookup(standalone ? "Published Standalone builds" : "All published addon builds");
@@ -101,8 +119,8 @@ public partial class MainWindow
             InstallPreviewStandaloneHint.Text = l.Lookup("Standalone is managed from Home. This page manages SDK components.");
         }
         HomeStandaloneWarning.Text = standaloneHome?.Unsafe == true ? l.Lookup("Proxy locations could not be checked safely.")
-            : standaloneHome?.Conflict is {} conflict ? l.Format("Proxy or host conflict: {0}", Path.GetRelativePath(selectedGameRoot!, conflict))
-            : HasCurrentExecutable() && ReShadeApi != ReShadeGraphicsApi.Direct3D12 ? l.Lookup("Select Direct3D 12 to install Standalone.")
+            : standaloneHome?.Conflict is {} conflict ? l.Format("Proxy or host conflict: {0}", Path.GetRelativePath(selectedGameRoot!, conflict))+standaloneHome.Detail
+            : HasCurrentExecutable() && ReShadeApi == ReShadeGraphicsApi.Unknown ? l.Lookup("Select graphics API")
             : ReleasesList.SelectedItem is Release { Asset.Kind: MfgAssetKind.Standalone } selected &&
                 (selected.Asset.Prerelease || !selected.Asset.Digest.StartsWith("sha256:", StringComparison.Ordinal) || !EvidencePolicy.Hash(selected.Asset.Digest[7..]))
                 ? l.Lookup("Select a stable Standalone release with a verified digest.") : "";
@@ -110,8 +128,21 @@ public partial class MainWindow
         HomeStandaloneRestore.Content = l.Lookup(standaloneHome?.Recovery?.Label ?? "Restore");
         HomeStandaloneRestore.IsEnabled = !AnyFileOperationBusy && standaloneHome?.Recovery is not null;
         InstallButton.Content = l.Lookup(!standalone ? "Install addon  →" : standaloneHome?.Managed is not null ? "Update Standalone" : "Install Standalone");
+        var kit=homeAssetKind==MfgAssetKind.Helper;
+        KitOptions.Visibility=kit?Visibility.Visible:Visibility.Collapsed;
+        HomeGraphicsApi.Visibility=kit?Visibility.Collapsed:Visibility.Visible;
+        if(kit){
+            ReleaseSubhead.Text="MFGUnlock-Helper64 · DXVK x32";
+            HomeAssetStatus.Text=kitStatus;
+            KitRestore.IsEnabled=!AnyFileOperationBusy&&kitTransaction!=null;
+            KitApi.IsEnabled=!AnyFileOperationBusy;
+            InstallButton.Content="Helper64 + DXVK  ↓";
+            if(HasCurrentExecutable())InstallLocationText.Text=Path.GetDirectoryName(selectedExe!);
+        }
+        HomeAssetStatus.Text=(architecture??"…")+" · "+HomeAssetStatus.Text;
         UpdateInstallButtonAvailability();
-        if (standalone && (standaloneHome is null or { Unsafe: true } || standaloneHome.Conflict is not null)) InstallButton.IsEnabled = false;
+        if (standalone && (standaloneHome is null or { Unsafe: true } || standaloneHome.Conflict is not null&&!manualOfficial)) InstallButton.IsEnabled = false;
+        RenderHomePlan(l);
     }
 
     private string StandaloneDiskStatus(UiLocalization l)
@@ -147,7 +178,9 @@ public partial class MainWindow
     private async Task InstallStandaloneAsync(MfgReleaseAsset asset)
     {
         if (HomeProxySlot.SelectedItem is not string slot || !HasCurrentExecutable() || !InstallButton.IsEnabled) return;
-        var revision = standaloneRevision;
+        var revision = executableSelectionRevision;
+        var options=Options;
+        var manual=manualOfficial?standaloneHome?.Files.SingleOrDefault():null;
         var assetRevision = homeAssetSelectionRevision;
         var l = LocalizedPresentation.Language;
         addonInstallBusy = true;
@@ -157,23 +190,32 @@ public partial class MainWindow
             var game = StandaloneGame();
             var backup = CreateBackupService(game.Root);
             bool ClosedCheck(string exe) => IsSelectedGameProcessRunning(exe, out _);
-            bool Current() => Dispatcher.Invoke(() => revision == standaloneRevision && assetRevision == homeAssetSelectionRevision && HomeProxySlot.SelectedItem as string == slot &&
+            bool Current() => Dispatcher.Invoke(() => revision == executableSelectionRevision && Options==options && assetRevision == homeAssetSelectionRevision && HomeProxySlot.SelectedItem as string == slot &&
                 homeAssetKind == MfgAssetKind.Standalone && ReleasesList.SelectedItem is Release release && release.Asset == asset &&
                 SamePath(selectedGameRoot, game.Root) && SamePath(selectedExe, game.RuntimeExecutable) && ReShadeApi == game.SelectedApi);
             using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(4));
             var store = AdaptiveStore;
             using var client = new OfficialAddonEvidenceClient(store);
             SetStatus(l.Lookup("Verifying Standalone release…"));
-            var package = await client.DownloadStandaloneAsync(asset, timeout.Token);
+            var package = await client.PrepareStandaloneAsync(asset,true,timeout.Token,game.SelectedApi);
             if (!Current()) throw new IOException("The selected game, proxy, or file changed. Open a fresh Preview.");
-            var preview = await Task.Run(() => StandalonePlan.Preview(game, slot, package.Identity, package.Snapshot, backup, ClosedCheck), timeout.Token);
+            var oldAsset=manual==null?null:allReleases.Single(r=>r.Asset.Kind==MfgAssetKind.Standalone&&!r.Asset.Prerelease&&
+                r.Asset.Digest.Equals("sha256:"+manual.Artifact.Sha256,StringComparison.OrdinalIgnoreCase)).Asset;
+            var prior=oldAsset==null?null:(await client.PrepareStandaloneAsync(oldAsset,true,timeout.Token)).Binding;
+            var preview = await Task.Run(() => StandalonePlan.InstallPreview(game,slot,package,backup,ClosedCheck,manual:prior), timeout.Token);
+            using var retained=new SceneRuntime.ExistingFiles();
+            var extras=options.Scene?await PrepareRuntime(game,package.Snapshot,false,options.Dlss,retained,timeout.Token):[];
             if (!Current()) throw new IOException("The selected game, proxy, or file changed. Open a fresh Preview.");
-            if (preview.Current?.Sha256 == preview.AssetSha256) { SetStatus(l.Lookup("This Standalone build is already installed.")); return; }
-            if (!ShowThemeConfirmation(l.Lookup("Confirm Standalone installation"), l.Format(
-                "Install Standalone {0} to:\n{1}\n\nSHA-256: {2}\nRestore can undo this change. Runtime loading is not verified by installation.",
-                asset.Tag, preview.Target, preview.AssetSha256))) return;
-            await client.RevalidateStandaloneAsync(asset, package.Snapshot.Binding, timeout.Token);
-            var result = await Task.Run(() => preview.CommitAsync(package.Bytes, store, backup, Current, ClosedCheck, timeout.Token), timeout.Token);
+            if (extras.Length==0&&(preview.Current?.Sha256??prior?.Artifact.Sha256) == preview.AssetSha256) { SetStatus(l.Lookup("This Standalone build is already installed.")); return; }
+            if (!await ConfirmBundle(game,asset,[new(preview.RelativeTarget,package.Bytes,preview.Current!=null||prior!=null,preview.Current?.Sha256??prior?.Artifact.Sha256),..extras],"Standalone · "+preview.Target+
+                (prior==null?"":"\n"+l.Lookup("Official manual installation. Updating saves the current file first."))+
+                (preview.CompanionHash==null?"":"\nwinmm.dll · "+l.Lookup("Separate ASI loader. Runtime compatibility is unconfirmed."))+(package.Snapshot==null?"\n"+l.Lookup(StandaloneSettingsContract.Provenance):""))) return;
+            await client.RevalidateStandaloneAsync(asset, package.Binding, timeout.Token);
+            if(oldAsset!=null)await client.RevalidateStandaloneAsync(oldAsset,prior!,timeout.Token);
+            var result = await Task.Run(() =>{
+                if(package.Snapshot!=null&&store.Load(package.Identity).Binding.Artifact!=package.Binding.Artifact)throw new IOException("Adaptive6.Stale");
+                return preview.CommitAssetAsync(package,backup,Current,ClosedCheck,timeout.Token,dependencies:extras);
+            },timeout.Token);
             SetStatus(l.Lookup("Standalone installation completed."));
             Log("Standalone transaction: " + result.TransactionId);
             ResetReShadeScan();
@@ -181,7 +223,7 @@ public partial class MainWindow
         catch (Exception ex)
         {
             SetStatus(l.Lookup("Standalone installation could not complete."));
-            ShowThemeDialog(l.Lookup("Standalone installation could not complete."), l.Lookup(ex.Message), isError: true);
+            ShowThemeDialog(l.Lookup("Standalone installation could not complete."), KitError(ex,l), isError: true);
         }
         finally { addonInstallBusy = false; RefreshStandaloneObservation(); }
     }
@@ -198,7 +240,8 @@ public partial class MainWindow
     {
         if (!HasCurrentExecutable() || !CatalogChangesAllowed()) return;
         var kind = MfgAssetKind.Standalone;
-        var game = StandaloneGame();
+        var selectedContext = StandaloneGame();
+        var game = selectedContext;
         using var cancellation = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         catalogCheckCancellation = cancellation;
         mfgSettingsBusy = true;
@@ -208,6 +251,8 @@ public partial class MainWindow
         {
             var store = AdaptiveStore;
             var token = cancellation.Token;
+            var backup=CreateBackupService(game.Root);
+            game=await Task.Run(()=>KitScope.Settings(selectedContext,backup),token);
             var file = await Task.Run(() =>
             {
                 var files = StandalonePlan.FoundBeside(game.RuntimeExecutable).Take(2).ToArray();
@@ -241,8 +286,9 @@ public partial class MainWindow
                 if (StandaloneBinary.Read(file.Path) != file.Artifact) throw new InvalidDataException("Adaptive6.Stale");
                 try
                 {
+                    if (!StandalonePlan.Supports(game.SelectedApi,snapshot)) throw new InvalidDataException(StandaloneSettingsContract.Api);
                     if (StandaloneSettingsContract.Observe(game) != file) throw new InvalidDataException("Adaptive6.Stale");
-                    var verified = StandaloneSettingsContract.Review(snapshot,settingsCatalogStore.HostCatalog);
+                    var verified = KitScope.Editors(game,snapshot,StandaloneSettingsContract.Review(snapshot,settingsCatalogStore.HostCatalog));
                     var settings = StandaloneSettingsContract.ReadSettings(game, file,
                         signedSettingsBaseline ?? MfgDynamicSettingsCatalog.ReviewedFallback(), verified);
                     if (!settings.Snapshot.IsSupportedAddonVersion) verified = StandaloneEditors.None;
@@ -251,18 +297,18 @@ public partial class MainWindow
                 catch (InvalidDataException ex) { return (Editors: StandaloneEditors.None, Extras: Array.Empty<MfgUnlockSettingDefinition>(), Reason: (string?)ex.Message); }
             }, token);
             token.ThrowIfCancellationRequested();
-            if (!HasCurrentExecutable() || StandaloneGame() != game) return;
-            PublishSettingsSource(kind, game, fileInfo, file.Artifact.Sha256, analysis, snapshot.Binding, eligibility.Editors, eligibility.Reason, eligibility.Extras);
+            if (!HasCurrentExecutable() || StandaloneGame() != selectedContext) return;
+            PublishSettingsSource(kind, selectedContext, fileInfo, file.Artifact.Sha256, analysis, snapshot.Binding, eligibility.Editors, eligibility.Reason, eligibility.Extras);
             if (settingsStandalone.IsChecked == true) await LoadMfgSettingsAsync();
         }
         catch (OperationCanceledException)
         {
-            if (HasCurrentExecutable() && StandaloneGame() == game)
+            if (HasCurrentExecutable() && StandaloneGame() == selectedContext)
                 ReportSettingsSourceFailure(kind, "Catalog check cancelled or timed out. Existing settings were preserved.");
         }
         catch (Exception ex)
         {
-            if (HasCurrentExecutable() && StandaloneGame() == game)
+            if (HasCurrentExecutable() && StandaloneGame() == selectedContext)
                 ReportSettingsSourceFailure(kind, PrelaunchPresentation.Error(ex, LocalizedPresentation.Language), false);
         }
         finally { catalogCheckCancellation = null; mfgSettingsBusy = false; UpdateMfgSettingsButtons(); }
@@ -286,9 +332,12 @@ public partial class MainWindow
 
     private async Task<bool> LoadForSettingsHostAsync(string root, string exe, int revision)
     {
-        var candidates = await Task.Run(() => StandalonePlan.FoundBeside(exe).ToArray());
+        var selectedContext=StandaloneGame();
+        var backup=CreateBackupService(root);
+        var game=await Task.Run(()=>KitScope.Settings(selectedContext,backup));
+        var candidates = await Task.Run(() => StandalonePlan.FoundBeside(game.RuntimeExecutable).ToArray());
         if (revision != mfgLoadRevision || !SamePath(exe, selectedExe)) return true;
-        var folder = Path.GetDirectoryName(exe)!;
+        var folder = game.RuntimeDirectory;
         var addonExists = File.Exists(AddonTargetEvidence.AddonPath(exe));
         if (!SamePath(settingsHostExe, exe))
         {
@@ -309,7 +358,6 @@ public partial class MainWindow
             return true;
         }
         var candidate = candidates[0];
-        var game = StandaloneGame();
         var store = AdaptiveStore;
         var baseline = signedSettingsBaseline ?? MfgDynamicSettingsCatalog.ReviewedFallback();
         var state = await Task.Run(() =>
@@ -322,7 +370,8 @@ public partial class MainWindow
                 var observed = StandaloneSettingsContract.Observe(game);
                 if (observed != candidate) throw new InvalidDataException("Adaptive6.Stale");
                 var bound = StandaloneSettingsContract.Bind(store, observed);
-                contracts = StandaloneSettingsContract.Review(bound,settingsCatalogStore.HostCatalog);
+                if (!StandalonePlan.Supports(game.SelectedApi,bound)) throw new InvalidDataException(StandaloneSettingsContract.Api);
+                contracts = KitScope.Editors(game,bound,StandaloneSettingsContract.Review(bound,settingsCatalogStore.HostCatalog));
                 if (contracts!=StandaloneEditors.None) extras=AdaptiveHostSettings.Additional(bound,settingsCatalogStore.HostCatalog);
                 if (contracts == StandaloneEditors.None) reason = StandaloneSettingsContract.Unreviewed;
             }
@@ -336,7 +385,7 @@ public partial class MainWindow
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) { }
             return (Writer: writer, Snapshot: snapshot, Core: core, Contracts: contracts, Reason: reason);
         });
-        if (revision != mfgLoadRevision || !SamePath(exe, selectedExe) || StandaloneGame() != game) return true;
+        if (revision != mfgLoadRevision || !SamePath(exe, selectedExe) || StandaloneGame() != selectedContext) return true;
         var snapshot = state.Snapshot;
         if (snapshot.IsSupportedAddonVersion)
         {

@@ -6,7 +6,7 @@ namespace RenoDXMfgUnlocker;
 internal enum StandaloneEditors
 {
     None = 0, FidelityFx = 1, GenerationMethod = 2, Borderless = 4, Panel = 8,
-    XeMfgInputs = 16, NativeLatency = 32, NativeOutput = 64,
+    XeMfgInputs = 16, NativeLatency = 32, NativeOutput = 64, HelperScene = 128,
     All = FidelityFx | GenerationMethod | Borderless | Panel | XeMfgInputs | NativeLatency | NativeOutput
 }
 
@@ -16,7 +16,7 @@ internal static class StandaloneSettingsContract
     internal const string Unavailable = "Standalone settings need a verified host and editor contract.";
     internal const string Missing = "The selected MFG host is not installed beside this executable.";
     internal const string Ambiguous = "Multiple hosts or conflicting proxy files were found beside this executable.";
-    internal const string Api = "Standalone settings editing requires Direct3D 12.";
+    internal const string Api = "The selected graphics API is not verified for this Standalone release.";
     internal const string Provenance = "Analyze the installed Standalone to verify its official release and SHA-256.";
     internal const string Unreviewed = "This release has no verified Standalone settings editor contract.";
     internal const string Prefix = "src/addons/mfgunlock/";
@@ -33,9 +33,39 @@ internal static class StandaloneSettingsContract
     internal static bool Matches(EvidenceSnapshot snapshot, string path, string digest) => snapshot.Sources.Any(s =>
         s.Path == Prefix + path && s.Sha256.Equals(digest, StringComparison.OrdinalIgnoreCase));
 
+    private static bool RecognizedIntelPair(EvidenceSnapshot snapshot)
+    {
+        if(snapshot.Binding.AssetName!=MfgReleaseAsset.StandaloneName)return false;
+        try{
+            EvidencePolicy.Validate(snapshot);
+            var files=snapshot.Sources.Where(s=>s.Path==Prefix+"backend_selection.hpp"||s.Path==Prefix+"xemfg/backend.cpp"||
+                s.Path==Prefix+"standalone/standalone_main.cpp").ToDictionary(s=>s.Path,s=>s.Text);
+            var index=new CppContractIndex(files,new ContractBudget(default));
+            string Tokens(string path)=>string.Join(" ",index.Documents[Prefix+path].Select(t=>t.Text));
+            var host=Tokens("standalone/standalone_main.cpp");
+            var directory=Tokens("backend_selection.hpp");
+            var loader=Tokens("xemfg/backend.cpp");
+            if(!host.Contains("L\"MFGUNLOCK_ADDON\"")||!host.Contains("ReShadeCoreDllMain")||
+               !directory.Contains("GetModuleFileNameW ( nullptr , path . data ( ) , DWORD ( path . size ( ) ) ) ; if ( ! n || n >= path . size ( ) ) return { } ; path . resize ( n ) ; return std :: filesystem :: path ( path ) . parent_path ( ) ;")||
+               !loader.Contains("const auto dir = mfgunlock :: backend :: Directory ( ) ; const auto runtimePath = [ & ] ( const wchar_t * name , HMODULE mapped ) { if ( mapped ) return ModulePath ( mapped ) ; for ( const auto & parent : { dir , dir / L\"_storage_\" } ) { const auto candidate = parent / name ; if ( std :: filesystem :: is_regular_file ( candidate ) ) return candidate ; } return std :: filesystem :: path { } ; } ;")||
+               !loader.Contains("fgPath = runtimePath ( L\"libxess_fg.dll\" , mappedFg ) , llPath = runtimePath ( L\"libxell.dll\" , mappedLl ) ;"))return false;
+            using var json=System.Text.Json.JsonDocument.Parse(snapshot.Sources.Single(x=>x.Path==Prefix+"xemfg/dependency_catalog.json").Text);
+            var root=json.RootElement;
+            var members=root.GetProperty("files").EnumerateArray().ToArray();
+            if(root.GetProperty("schema").GetInt32()!=1||root.GetProperty("commit").GetString()!=IntelRuntimeService.Commit||
+                root.GetProperty("base_url").GetString()!=IntelRuntimeService.BaseUrl||members.Length!=IntelRuntimeService.Assets.Count)return false;
+            foreach(var asset in IntelRuntimeService.Assets){
+                var row=members.Single(x=>x.GetProperty("name").GetString()==asset.Name);
+                bool dll=asset.Name.EndsWith(".dll");
+                if(row.GetProperty("sha256").GetString()!=asset.Sha256 || row.GetProperty("source").GetString()!=asset.Source ||
+                    row.GetProperty("required").GetBoolean()!=dll||dll&&row.GetProperty("version").GetString()!=asset.Version)return false;
+            }
+            return new[]{"fg","ll"}.All(x=>loader.Contains(x+" = mapped"+(x=="fg"?"Fg":"Ll")+" ? mapped"+(x=="fg"?"Fg":"Ll")+" : LoadLibraryExW ( "+x+"Path . c_str ( ) , nullptr , LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS ) ;"));
+        }catch(Exception e)when(e is InvalidDataException or InvalidOperationException or KeyNotFoundException or System.Text.Json.JsonException or FormatException or OverflowException){return false;}
+    }
     // Both pre-launch Intel routes use the pinned pair from the executable directory.
     // Review the actual loader and dependency catalog independently of configuration editors.
-    internal static bool HasReviewedIntelLoader(EvidenceSnapshot snapshot) =>
+    internal static bool HasReviewedIntelLoader(EvidenceSnapshot snapshot) => RecognizedIntelPair(snapshot) ||
         snapshot.Binding.AssetName == MfgReleaseAsset.StandaloneName &&
         Matches(snapshot, "standalone/standalone_main.cpp", Host) && Matches(snapshot, "backend_selection.hpp", Backend) &&
         Matches(snapshot, "addon.cpp", Addon) && Matches(snapshot, "xmx_generator.hpp", Xmx) &&
@@ -71,7 +101,11 @@ internal static class StandaloneSettingsContract
 
     internal static StandaloneFile Observe(GameContext game)
     {
-        if (game.SelectedApi != ReShadeGraphicsApi.Direct3D12) throw new InvalidDataException(Api);
+        if (game.SelectedApi is not (ReShadeGraphicsApi.Direct3D12 or ReShadeGraphicsApi.Direct3D11 or ReShadeGraphicsApi.Vulkan)) throw new InvalidDataException(Api);
+        if(game.HelperScope is {} helper){
+            helper.Validate(game);
+            game=game with {Root=game.RuntimeDirectory,LauncherExecutable=null};
+        }
         var files = StandalonePlan.FoundBeside(game.RuntimeExecutable).Take(2).ToArray();
         if (files.Length == 0) throw new InvalidDataException(Missing);
         if (files.Length != 1 || !StandalonePlan.IsSlot(Path.GetFileName(files[0].Path)) ||
@@ -136,6 +170,8 @@ internal static class StandaloneSettingsContract
     internal static bool Supports(StandaloneEditors editors, MfgUnlockSettingDefinition definition, string section)
     {
         if (definition.IsUpstreamSource || !definition.RequiresRestart) return false;
+        if (editors == StandaloneEditors.HelperScene)
+            return section=="SceneFeed" && definition.AdaptiveIdentity=="MFGAdaUnlock.ini|SceneFeed|"+definition.Key;
         if (definition.AdaptiveIdentity is {} id) return editors!=StandaloneEditors.None && id=="MFGAdaUnlock.ini|"+section+"|"+definition.Key;
         if (section == "Panel")
             return editors.HasFlag(StandaloneEditors.Panel) && PanelDefinitions.Any(d => d.Key == definition.Key);

@@ -86,7 +86,7 @@ public sealed partial class BackupRestoreService
     public BackupRestorePreview PreviewRestore(string allowedRoot, string transactionId, CancellationToken cancellationToken = default) =>
         PrepareRestore(ValidateRoot(allowedRoot), transactionId, cancellationToken);
 
-    internal bool HasNewerOverlappingTransaction(string allowedRoot, string transactionId)
+    internal bool HasNewerOverlappingTransaction(string allowedRoot, string transactionId,string? writing=null)
     {
         var root = ValidateRoot(allowedRoot);
         EnsureSafeStoreRoot(create: false);
@@ -96,7 +96,7 @@ public sealed partial class BackupRestoreService
         foreach (var folder in Directory.EnumerateDirectories(transactionStoreRoot))
         {
             var id = Path.GetFileName(folder);
-            if (id == transactionId || !Guid.TryParseExact(id,"N",out _)) continue;
+            if (id == transactionId || id==writing || !Guid.TryParseExact(id,"N",out _)) continue;
             TransactionManifest newer;
             try
             {
@@ -111,7 +111,7 @@ public sealed partial class BackupRestoreService
         return false;
     }
 
-    private BackupTransactionResult Execute(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, CancellationToken token, IProgress<int>? progress, Action<int>? beforeApply, Action<int>? afterApply, StandaloneReceipt? standalone = null, Action<string>? standaloneBeforeMove = null)
+    private BackupTransactionResult Execute(string allowedRoot, IReadOnlyList<BackupTransactionFile> files, CancellationToken token, IProgress<int>? progress, Action<int>? beforeApply, Action<int>? afterApply, StandaloneReceipt? standalone = null, Action<string>? standaloneBeforeMove = null, KitReceipt? kit = null)
     {
         var root = ValidateRoot(allowedRoot);
         using var rootOperation = RootOperation.Enter(root);
@@ -127,7 +127,7 @@ public sealed partial class BackupRestoreService
         var reservation = CreateTransactionDirectory();
         var id = reservation.Id;
         var transactionDirectory = reservation.Directory;
-        var manifest = new TransactionManifest { FormatVersion = ManifestFormatVersion, TransactionId = id, AllowedRootSha256 = Hash(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant())), CreatedUtc = DateTimeOffset.UtcNow, Status = "Preparing", Standalone = standalone };
+        var manifest = new TransactionManifest { FormatVersion = ManifestFormatVersion, TransactionId = id, AllowedRootSha256 = Hash(System.Text.Encoding.UTF8.GetBytes(root.ToUpperInvariant())), CreatedUtc = DateTimeOffset.UtcNow, Status = "Preparing", Standalone = standalone, Kit = kit };
         SaveManifest(transactionDirectory, manifest);
         var applied = new List<TransactionEntry>();
         try
@@ -246,6 +246,34 @@ public sealed partial class BackupRestoreService
         var manifest = ReadAndValidateManifest(directory, transactionId);
         if (addonRemoval is not null && (manifest.Standalone is not null || manifest.Entries.Single().InstalledSha256 != addonRemoval.Sha256))
             throw new IOException("The Add-on or game state changed. Open a fresh Preview.");
+        if (manifest.Kit is {} kit){if(HasNewerOverlappingTransaction(root,transactionId))throw new IOException("Restore newer transactions first");GameKit.Closed(GameContext.Create(root,ResolveTarget(root,kit.Exe,false)));}
+        var addonBundle=manifest.Entries.Count>1&&manifest.Entries[^1].RelativeTargetPath.EndsWith(MfgReleaseAsset.AddonName,StringComparison.OrdinalIgnoreCase);
+        void CheckAddonBundle()
+        {
+            if(!addonBundle)return;
+            var target=ReadRecoveryTarget(root,transactionId)??throw new IOException("Adaptive6.Stale");
+            var exe=ResolveTarget(root,target.RelativeExecutable,false);
+            if(standaloneContext?.Invoke()==false||!File.Exists(exe)||RuntimeTargetPolicy.ProcessIsRunning(exe,out _)||
+               !string.Equals(AddonTargetEvidence.AddonPath(exe),ResolveTarget(root,manifest.Entries[^1].RelativeTargetPath,false),StringComparison.OrdinalIgnoreCase)||
+               manifest.Entries.SkipLast(1).Any(e=>e.HadOriginal||!SceneRuntime.ValidCompanionPath(target.RelativeExecutable,e.RelativeTargetPath)))
+                throw new IOException("Adaptive6.Stale");
+        }
+        CheckAddonBundle();
+        var helperTargets=manifest.Entries.Select(e=>e.RelativeTargetPath.Split('/'))
+            .Where(p=>Array.IndexOf(p,GameKit.Helper)>=0)
+            .Select(p=>Path.Combine(root,string.Join("/",p.Take(Array.IndexOf(p,GameKit.Helper)+1)),"MFGUnlockHelper64.exe"))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var parentExe=helperTargets.Length>0?ReadRecoveryTarget(root,transactionId)?.RelativeExecutable:null;
+        void RequireHelperClosed(){
+            if(helperTargets.Length==0)return;
+            if(standaloneContext?.Invoke()==false||parentExe!=null&&RuntimeTargetPolicy.ProcessIsRunning(ResolveTarget(root,parentExe,false),out _))
+                throw new IOException("Adaptive6.Process");
+            foreach(var exe in helperTargets){
+                EvidencePolicy.SafePath(exe);
+                if(RuntimeTargetPolicy.ProcessIsRunning(exe,out _))throw new IOException("Adaptive6.Process");
+            }
+        }
+        RequireHelperClosed();
         if (manifest.Standalone is { } receipt)
         {
             if (HasNewerOverlappingTransaction(root, transactionId)) throw new IOException("Restore the newer Standalone change first.");
@@ -274,6 +302,9 @@ public sealed partial class BackupRestoreService
                 EnsureNoReparsePoints(root, action.Target, includeLeaf: true);
                 void CheckStandaloneRestore()
                 {
+                    RequireHelperClosed();
+                    CheckAddonBundle();
+                    if(manifest.Kit is {} k)GameKit.Closed(GameContext.Create(root,ResolveTarget(root,k.Exe,false)));
                     if (manifest.Standalone is { } standaloneReceipt && (standaloneContext?.Invoke() == false ||
                         RuntimeTargetPolicy.ProcessIsRunning(ResolveTarget(root, standaloneReceipt.RelativeExecutable, createParent: false), out _)))
                         throw new IOException("Close the selected game before restoring files.");
@@ -283,10 +314,10 @@ public sealed partial class BackupRestoreService
                 }
                 if (!File.Exists(action.Target) || HashFile(action.Target) != action.Entry.InstalledSha256)
                     throw new IOException($"Restore stopped: '{action.Entry.RelativeTargetPath}' changed during preflight; it was left untouched.");
-                if (action.Entry.HadOriginal) AtomicWrite(action.Target, action.Original!, beforeMove: manifest.Standalone is null ? null : CheckStandaloneRestore);
+                if (action.Entry.HadOriginal) AtomicWrite(action.Target, action.Original!, beforeMove: manifest.Standalone is null && manifest.Kit is null && !addonBundle && helperTargets.Length==0 ? null : CheckStandaloneRestore);
                 else
                 {
-                    if (manifest.Standalone is not null) CheckStandaloneRestore();
+                    if (manifest.Standalone is not null || manifest.Kit is not null || addonBundle || helperTargets.Length>0) CheckStandaloneRestore();
                     if (addonRemoval is not null)
                     {
                         if (addonContext?.Invoke() != true) throw new IOException("The Add-on or game state changed. Open a fresh Preview.");
@@ -495,10 +526,10 @@ public sealed partial class BackupRestoreService
             if (entry.InstalledSnapshotPath != $"installed/{expectedOrdinal}.bin" || (entry.HadOriginal && entry.OriginalBackupPath != $"originals/{expectedOrdinal}.bin"))
                 throw new InvalidDataException("A manifest snapshot path does not match its transaction entry.");
         }
-        if (manifest.Standalone is { } receipt && (!EvidencePolicy.Hash(receipt.SnapshotIdentity) || manifest.Entries.Count != 1 ||
-            !StandalonePlan.IsSlot(Path.GetFileName(manifest.Entries[0].RelativeTargetPath)) ||
+        if (manifest.Standalone is { } receipt && (!EvidencePolicy.Hash(receipt.SnapshotIdentity) || manifest.Entries.SkipLast(1).Any(e=>e.HadOriginal||!SceneRuntime.ValidCompanionPath(receipt.RelativeExecutable,e.RelativeTargetPath)) ||
+            !StandalonePlan.IsSlot(Path.GetFileName(manifest.Entries[^1].RelativeTargetPath)) ||
             !NormalizeRelative(receipt.RelativeExecutable).EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(Path.GetDirectoryName(receipt.RelativeExecutable), Path.GetDirectoryName(manifest.Entries[0].RelativeTargetPath), StringComparison.OrdinalIgnoreCase)))
+            !string.Equals(Path.GetDirectoryName(receipt.RelativeExecutable), Path.GetDirectoryName(manifest.Entries[^1].RelativeTargetPath), StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("Invalid Standalone transaction scope.");
         return manifest;
     }
@@ -827,6 +858,8 @@ public sealed partial class BackupRestoreService
         public List<TransactionEntry> Entries { get; set; } = [];
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public StandaloneReceipt? Standalone { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public KitReceipt? Kit { get; set; }
     }
 
     private sealed class TransactionEntry

@@ -16,7 +16,14 @@ public partial class MainWindow
     {
         var root=selectedGameRoot??throw new IOException("Adaptive6.Stale");var exe=selectedExe??throw new IOException("Adaptive6.Stale");var api=ReShadeApi;
         var edits=PendingMfgEdits().Select(e=>new SettingsPlanEdit(e.Doc.Service,e.Doc.Snapshot,e.Changes.ToImmutableDictionary(StringComparer.OrdinalIgnoreCase))).ToArray();
-        var workflow=Prelaunch;var ticket=workflow.Context(edits.Any(e=>e.Writer.IsStandaloneWriter) ? StandaloneGame() : GameContext.Create(root,exe) with {SelectedApi=api});
+        var workflow=Prelaunch;
+        var game=GameContext.Create(root,exe) with {SelectedApi=api};
+        if(edits.Any(e=>e.Writer.IsStandaloneWriter)){
+            var host=StandaloneGame();var backup=CreateBackupService(root);
+            game=await Task.Run(()=>KitScope.Settings(host,backup));
+            if(!HasCurrentExecutable()||StandaloneGame()!=host)throw new IOException("Adaptive6.Stale");
+        }
+        var ticket=workflow.Context(game);
         var prepared=await workflow.PreviewSettingsAsync(ticket,edits);
         if(!SamePath(root,selectedGameRoot)||!SamePath(exe,selectedExe)||api!=ReShadeApi||!workflow.IsCurrent(ticket))throw new IOException("Adaptive6.Stale");
         lastPrelaunchSettings=prepared;AdaptiveSettingsPlanText.Text=PrelaunchPresentation.SettingsSummary(prepared,LocalizedPresentation.Language);

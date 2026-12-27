@@ -97,6 +97,7 @@ public partial class MainWindow
     private TextBlock LibraryText(string value, int size = 13, bool literal = false)
     {
         var text = new TextBlock { Text = literal ? value : LT(value), TextWrapping = TextWrapping.Wrap }.WithType(size);
+        text.SetResourceReference(TextBlock.ForegroundProperty,"Text");
         LocalizedPresentation.SetPreserveOriginal(text, true);
         return text;
     }
@@ -189,7 +190,7 @@ public partial class MainWindow
         title.Margin = new Thickness(0, 0, 0, 8);
         header.Children.Add(title);
         var counts = new UniformGrid { Columns = 3 };
-        var stats = new[] { ("Registered games", "library"), ("Has addon", "components"), ("Updates available", "install") };
+        var stats = new[] { ("Registered games", "library"), ("MFG Unlock", "components"), ("Updates available", "install") };
         for (var i = 0; i < stats.Length; i++)
         {
             var block = new DockPanel();
@@ -308,15 +309,16 @@ public partial class MainWindow
         var culture = LibraryLanguage.Culture;
         var now = DateTimeOffset.UtcNow;
         var entries = VisibleLibraryGames().Select(WithCurrentLibraryTarget)
-            .Select(game => (Game: game, State: GameHealthReport.State(game, now))).ToArray();
-        static bool Finds(LibraryGame game, LibraryCheckState state, params HealthState[] states) =>
-            state == LibraryCheckState.Checked && game.Health!.Findings.Any(f => states.Contains(f.State));
+            .Select(game => (Game: game, State: LibraryState(game))).Where(item=>libraryFilter==5||availability.GetValueOrDefault(item.Game.Root)==Availability.Present).ToArray();
 
+
+        bool HasHost(LibraryGame g,LibraryCheckState state)=>g.Executable!=null&&diskHosts.ContainsKey(g.Executable)||
+            state==LibraryCheckState.Checked&&g.Health!.AddonFound;
         var current = entries.Count(item => item.State == LibraryCheckState.Checked);
         var completed = entries.Count(item => item.Game.Health is not null);
         libraryCounts[0].Text = entries.Length.ToString(culture);
-        libraryCounts[1].Text = entries.Count(item => item.State == LibraryCheckState.Checked && item.Game.Health!.AddonFound).ToString(culture);
-        libraryCounts[2].Text = entries.Count(item => Finds(item.Game, item.State, HealthState.Update)).ToString(culture);
+        libraryCounts[1].Text = entries.Count(item => HasHost(item.Game,item.State)).ToString(culture);
+        libraryCounts[2].Text = entries.Count(item => LibraryUpdate(item.Game)!=null).ToString(culture);
         libraryCompleteness!.Text = entries.Length == 0 ? "" :
             string.Format(culture, LT("Scanned: {0} of {1} · Current reports: {2}"), completed, entries.Length, current);
         libraryCompleteness.Visibility = entries.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -327,9 +329,9 @@ public partial class MainWindow
         var filtered = entries.Where(item => culture.CompareInfo.IndexOf(item.Game.Name, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0)
             .Where(item => libraryFilter switch
             {
-                1 => item.State == LibraryCheckState.Checked && item.Game.Health!.AddonFound,
+                1 => HasHost(item.Game,item.State),
                 2 => item.State == LibraryCheckState.Checked && LibraryNotice(item.Game.Health) is not null,
-                3 => Finds(item.Game, item.State, HealthState.Update),
+                3 => LibraryUpdate(item.Game)!=null,
                 4 => item.State is LibraryCheckState.NotChecked or LibraryCheckState.NeedsExecutable or LibraryCheckState.OutOfDate,
                 5 => item.State == LibraryCheckState.Unavailable,
                 6 => item.Game.Favorite,
@@ -450,11 +452,12 @@ public partial class MainWindow
         }
         if (state != LibraryCheckState.Checked)
         {
-            var caption = LibraryText(CheckLabel(state), 12);
+            var caption = LibraryText(availability.GetValueOrDefault(game.Root)==Availability.Offline?"Library unavailable":availability.GetValueOrDefault(game.Root)==Availability.Missing?"Not installed":CheckLabel(state), 12);
             caption.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
             body.Children.Add(caption);
         }
-        if (state == LibraryCheckState.Checked && LibraryNotice(game.Health) is { } notice)
+        if(LibraryUpdate(game) is {} newer)body.Children.Add(LibraryStatus("Update available",HealthState.Update,newer));
+        if (state == LibraryCheckState.Checked && LibraryNotice(game.Health) is { } notice && notice!="Update available")
             body.Children.Add(LibraryStatus(notice, notice == "Update available" ? HealthState.Update : HealthState.Attention));
         if (state == LibraryCheckState.Checked && game.Health is { } report)
         {
@@ -545,11 +548,15 @@ public partial class MainWindow
         var known = !string.IsNullOrWhiteSpace(version) && version is not ("—" or "Unknown version" or "Unknown");
         var value = known ? version! : report is null ? "—" : LT(missing ? "Not detected" : "Not verified");
         if (area == HealthArea.Addon && LibraryStandaloneLabel(game, report) is { } standalone)
-            value = known && game.Executable is { } exe && File.Exists(AddonTargetEvidence.AddonPath(exe)) ? value + " · " + standalone : standalone;
+            value = known && report?.AddonFound==true ? value + " · " + standalone : standalone;
+        if(game.Executable!=null&&diskHosts.TryGetValue(game.Executable,out var host)){
+            if(area==HealthArea.Addon)value=host.Label;
+            if(area==HealthArea.Nvidia&&host.Sdk.Length>0)value=host.Sdk;
+        }
         var versionText = LibraryText(value, 13, literal: true);
         versionText.FontWeight = FontWeights.SemiBold;
         panel.Children.Add(versionText);
-        if (listMode && known && findings.FirstOrDefault(f => f.State == HealthState.Update) is { } update)
+        if (listMode && area!=HealthArea.Addon && known && findings.FirstOrDefault(f => f.State == HealthState.Update) is { } update)
             panel.Children.Add(LibraryStatus("Update available", HealthState.Update, update.Detail));
         else if (listMode && findings.Any(f => f.State == HealthState.Verified && f.Message == "ReShade Full Add-on binary verified on disk."))
             panel.Children.Add(LibraryStatus("Full Add-on verified", HealthState.Verified));
@@ -565,8 +572,7 @@ public partial class MainWindow
         heading.VerticalAlignment = VerticalAlignment.Center;
         row.Children.Add(heading);
         versionText.ToolTip = value;
-        versionText.TextWrapping = TextWrapping.NoWrap;
-        versionText.TextTrimming = TextTrimming.CharacterEllipsis;
+        versionText.TextWrapping = TextWrapping.Wrap;
         panel.HorizontalAlignment = HorizontalAlignment.Stretch;
         foreach (var text in panel.Children.OfType<TextBlock>()) text.TextAlignment = TextAlignment.Right;
         Grid.SetColumn(panel, 1);

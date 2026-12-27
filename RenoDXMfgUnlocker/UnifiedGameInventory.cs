@@ -7,6 +7,8 @@ namespace RenoDXMfgUnlocker;
 
 internal sealed record GameContext(string Identity, string Root, string RuntimeExecutable, string? LauncherExecutable, string? LibraryIdentity)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal KitScope? HelperScope { get; init; }
     internal ReShadeGraphicsApi SelectedApi {get;init;}=ReShadeGraphicsApi.Unknown;
     internal string RuntimeDirectory => Path.GetDirectoryName(RuntimeExecutable)!;
     internal static GameContext Create(string root, string runtimeExe, string? launcherExe = null, string? libraryIdentity = null)

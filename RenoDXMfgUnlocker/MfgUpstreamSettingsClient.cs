@@ -64,7 +64,7 @@ internal sealed class MfgUpstreamSettingsClient : IDisposable
             if(!name.StartsWith(prefix,StringComparison.Ordinal)||name.Length>512||name.Contains('\\')||name.Split('/').Any(p=>p is "." or "..")||!names.Add(name)
                 ||((entry.ExternalAttributes>>16)&0xF000)==0xA000)throw Invalid();
             var path=name[prefix.Length..];if(!Allowed(path))continue;
-            if(!expected.TryGetValue(path,out var hash)||entry.Length>512*1024||(total+=entry.Length)>6*1024*1024)throw Invalid();
+            if(!expected.TryGetValue(path,out var hash)||entry.Length>512*1024||(total+=entry.Length)>MfgUpstreamSettingsAnalyzer.MaximumSourceBytes)throw Invalid();
             using var input=entry.Open();using var output=new MemoryStream();var buffer=new byte[16384];int read;
             while((read=input.Read(buffer))>0){if(output.Length+read>512*1024)throw Invalid();output.Write(buffer,0,read);}
             var data=output.ToArray();if(data.Length!=entry.Length)throw Invalid();
@@ -113,7 +113,7 @@ internal sealed class MfgUpstreamSettingsStore(string root)
     internal UpstreamSourceSnapshot? Load()
     {
         var path=Path.Combine(root,"approved.dat");Safe(path);if(!File.Exists(path))return null;
-        var bytes=MfgSettingsCatalogStore.ReadBounded(path,16*1024*1024);var clear=ProtectedData.Unprotect(bytes,Entropy,DataProtectionScope.CurrentUser);
+        var bytes=MfgSettingsCatalogStore.ReadBounded(path,32*1024*1024);var clear=ProtectedData.Unprotect(bytes,Entropy,DataProtectionScope.CurrentUser);
         var snapshot=JsonSerializer.Deserialize<UpstreamSourceSnapshot>(clear)??throw new InvalidDataException("Invalid upstream source snapshot.");MfgUpstreamSettingsAnalyzer.ValidateSnapshot(snapshot);return snapshot;
     }
     internal void Save(UpstreamSourceSnapshot snapshot)

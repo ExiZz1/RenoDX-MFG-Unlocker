@@ -68,11 +68,11 @@
      <TextBlock x:Name="ShellGameExe" Style="{StaticResource ShellContextValue}" local:LocalizedPresentation.PreserveOriginal="True"/>
     </StackPanel>
     <StackPanel Grid.Column="2" Margin="0,0,8,0">
-     <TextBlock Text="ReShade API selection" Style="{StaticResource ShellContextLabel}"/>
+     <TextBlock Text="Graphics API" Style="{StaticResource ShellContextLabel}"/>
      <TextBlock x:Name="ShellGameApi" Style="{StaticResource ShellContextValue}" local:LocalizedPresentation.PreserveOriginal="True"/>
     </StackPanel>
     <StackPanel Grid.Column="3" Margin="0,0,8,0">
-     <TextBlock Text="MFG Unlock addon" Style="{StaticResource ShellContextLabel}"/>
+     <TextBlock Text="MFG Unlock" Style="{StaticResource ShellContextLabel}"/>
      <TextBlock x:Name="ShellGameAddon" Style="{StaticResource ShellContextValue}" local:LocalizedPresentation.PreserveOriginal="True"/>
     </StackPanel>
     <StackPanel Grid.Column="4" Orientation="Horizontal"><Button x:Name="ShellLaunchGame" Style="{StaticResource ShellButton}" Content="Launch game" Click="ShellLaunchGame_Click" IsEnabled="False" Margin="0,0,6,0"/><Button x:Name="ShellChangeGame" Style="{StaticResource ShellButton}" Content="Select Game" Click="ShellChangeGame_Click"/></StackPanel>
@@ -175,55 +175,176 @@
   </Border>
   <Grid Grid.Row="2" Grid.Column="1" x:Name="ShellContent" ClipToBounds="True">
   <local:ReShadeManagerView x:Name="ReShadeView" Visibility="Collapsed"/>
-  <Grid x:Name="HomePage" Margin="18,14,18,14"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-   <Grid Grid.Row="0" Margin="0,0,0,22"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock Text="Game &amp; addon" Foreground="#A78BFA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="One clean setup. More frames." Foreground="{StaticResource Text}" Style="{StaticResource ShellTitle}" Margin="0,6,0,0"/><TextBlock Text="Choose a game, target its executable, then install a release." Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeBody}" Margin="0,6,0,0"/></StackPanel><Border x:Name="HomeReleaseBadge" Visibility="Collapsed" Grid.Column="1" Background="#17151F" BorderBrush="#383044" BorderThickness="1" CornerRadius="18" Padding="14,9" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#A78BFA" Margin="0,0,9,0"/><TextBlock x:Name="HomeReleaseStatusText" Text="" Foreground="#C5BDD5" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel></Border></Grid>
-   <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="1.02*"/><ColumnDefinition Width="24"/><ColumnDefinition Width=".98*"/></Grid.ColumnDefinitions>
-    <Border Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16" Padding="20"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource PremiumScrollBar}"/></ScrollViewer.Resources><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <WrapPanel Grid.Row="0" Margin="0,0,0,14"><Border Width="28" Height="28" CornerRadius="9" Background="#272238"><TextBlock Text="01" Foreground="#C7B6FF" FontSize="{DynamicResource TypeSecondary}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><StackPanel Margin="10,0,0,0" VerticalAlignment="Center"><TextBlock Text="TARGET GAME" Foreground="{StaticResource Text}" FontSize="{DynamicResource TypeValue}" FontWeight="SemiBold"/><TextBlock Text="Pick the folder where the addon belongs" Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeSecondary}" TextWrapping="Wrap" Margin="0,3,0,0"/></StackPanel></WrapPanel>
-     <ComboBox local:LocalizedPresentation.PreserveOriginal="True" x:Name="GamesCombo" Grid.Row="1" Height="43" IsEditable="False" Background="#171920" Foreground="#F4F2FA" BorderBrush="#343642" BorderThickness="1" Padding="11,8" SelectionChanged="GamesCombo_SelectionChanged" Style="{StaticResource MfgDarkComboBox}"/>
-     <TextBlock Grid.Row="2" Text="GAME EXECUTABLE" Foreground="#8F8D9B" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" Margin="1,16,0,8"/>
-     <Grid Grid.Row="3" VerticalAlignment="Top"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="ExePathBox" Grid.Row="0" Grid.ColumnSpan="2" Height="43" VerticalContentAlignment="Center" IsReadOnly="True"/><Button Grid.Row="1" Grid.Column="0" Content="Browse executable" Margin="0,10,8,0" Click="BrowseExe_Click"/><Button Grid.Row="1" Grid.Column="1" Content="Open folder ↗" Margin="0,10,0,0" Click="OpenFolder_Click"/><Border Grid.Row="2" Grid.ColumnSpan="2" Background="#101218" BorderBrush="#282A34" BorderThickness="1" CornerRadius="10" Padding="12" Margin="0,16,0,0"><StackPanel><TextBlock Text="INSTALL LOCATION" Foreground="#888695" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock x:Name="InstallLocationText" Text="Select an executable to preview the destination" Foreground="#BBB8C5" FontSize="{DynamicResource TypeSecondary}" TextTrimming="CharacterEllipsis" Margin="0,5,0,0"/><WrapPanel Margin="0,12,0,0"><Button Content="Runtime diagnostics" Click="RuntimeDiagnostics_Click" Padding="8,6" Margin="0,0,6,6"/><Button Content="View transactions" Click="InstallPreviewRestore_Click" Padding="8,6" Margin="0,0,0,6"/></WrapPanel></StackPanel></Border></Grid>
-     <StackPanel Grid.Row="4" Margin="0,12,0,0">
- <TextBlock Text="Select graphics API" Foreground="{StaticResource Muted}" Margin="0,0,0,4" FontSize="{DynamicResource TypeCaption}"/>
- <ComboBox x:Name="HomeGraphicsApi" Height="36" AutomationProperties.Name="Select graphics API"/>
- <StackPanel Orientation="Horizontal" Margin="0,10,0,0"><Ellipse x:Name="GameStatusDot" Width="7" Height="7" Fill="#64616F" VerticalAlignment="Center"/><TextBlock x:Name="GameStatusText" Text="Waiting for a game" Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeSecondary}" Margin="8,0,0,0" VerticalAlignment="Center"/></StackPanel></StackPanel>
-    </Grid></ScrollViewer></Border>
-     <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16" Padding="20"><Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><StackPanel Grid.Row="0" Margin="0,0,0,12">
- <WrapPanel Margin="0,0,0,12">
+  <Grid x:Name="HomePage" Margin="20,10,16,8">
+   <Grid.Resources>
+    <Style x:Key="Sheet" TargetType="Border"><Setter Property="Background" Value="#181A23"/><Setter Property="BorderBrush" Value="#313443"/><Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="14"/><Setter Property="Padding" Value="15,11"/></Style>
+    <Style x:Key="Route" TargetType="RadioButton"><Setter Property="Margin" Value="5,0"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+     <Border x:Name="Face" Background="#191B25" CornerRadius="13" BorderBrush="#343745" BorderThickness="1.5" Padding="14,10">
+      <Grid><ContentPresenter/><Grid HorizontalAlignment="Right" VerticalAlignment="Top" Width="18" Height="18" Margin="0,3,0,0"><Ellipse x:Name="Circle" Stroke="#777488" StrokeThickness="1.4"/><Path x:Name="Tick" Data="M4,9 L8,13 14,5" StrokeThickness="2" Stroke="#1A122E" Visibility="Hidden"/></Grid></Grid>
+     </Border><ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="#242635"/><Setter TargetName="Face" Property="BorderBrush" Value="#8170A5"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Face" Property="Background" Value="#2B2344"/><Setter TargetName="Face" Property="BorderBrush" Value="#AA85FA"/><Setter TargetName="Circle" Property="Fill" Value="#B899FF"/><Setter TargetName="Circle" Property="Stroke" Value="#B899FF"/><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="White"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Face" Property="Opacity" Value=".53"/></Trigger>
+     </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>
+    <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Foreground" Value="#B8B8CB"/><Setter Property="FontSize" Value="13"/></Style>
+    <Style TargetType="CheckBox">
+     <Setter Property="Foreground" Value="#F3EFFF"/>
+     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+      <DockPanel Background="Transparent" Margin="0,1">
+       <Border x:Name="Box" Width="16" Height="16" Margin="0,0,7,0" CornerRadius="4" BorderThickness="1" Background="#232635" BorderBrush="#706A87" VerticalAlignment="Center">
+        <Path x:Name="Mark" Data="M2,6 L5,9 11,2" Stroke="#1B1525" StrokeThickness="1.8" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Hidden"/>
+       </Border><TextBlock Text="{Binding Content,RelativeSource={RelativeSource TemplatedParent}}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+      </DockPanel>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="#B79BFF"/><Setter TargetName="Mark" Property="Visibility" Value="Visible"/></Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#E3D8FF"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="White"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".58"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate></Setter.Value></Setter>
+    </Style>
+   </Grid.Resources>
+   <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <ScrollViewer Grid.Row="0" x:Name="HomeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,5,0">
+    <StackPanel x:Name="HomeSections" SizeChanged="HomeWidthChanged">
+     <DockPanel x:Name="SetupTitle" Margin="0,0,0,14">
+      <Button DockPanel.Dock="Right" Content="How to use" Click="HomeHelp_Click" Padding="14,7" VerticalAlignment="Center"/>
+      <Border x:Name="HomeReleaseBadge" Visibility="Collapsed" DockPanel.Dock="Right" Margin="0,0,10,0" Background="#17151F" BorderBrush="#383044" BorderThickness="1" CornerRadius="18" Padding="14,9" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#A78BFA" Margin="0,0,9,0"/><TextBlock x:Name="HomeReleaseStatusText" Text="" Foreground="#C5BDD5" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" VerticalAlignment="Center"/></StackPanel></Border>
+      <TextBlock Text="Game setup" Style="{StaticResource ShellTitle}" TextWrapping="Wrap" Foreground="#FAF9FF"/>
+     </DockPanel>
+     <Border Style="{StaticResource Sheet}">
+      <StackPanel>
+       <DockPanel><Border DockPanel.Dock="Right" Background="#273043" Padding="10,3" CornerRadius="7" VerticalAlignment="Top"><TextBlock x:Name="ArchBadge" Foreground="#B2DCF9" FontWeight="SemiBold" Text="EXE"/></Border>
+       <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><TextBlock Text="01" Foreground="#B292FF" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="0,1,10,0"/><TextBlock Text="Game and graphics" FontSize="17" Foreground="#F6F5FF" FontWeight="SemiBold"/></StackPanel></DockPanel>
+       <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="3*"/><ColumnDefinition Width="1.3*"/></Grid.ColumnDefinitions>
+        <Grid><ComboBox local:LocalizedPresentation.PreserveOriginal="True" x:Name="GamesCombo" Margin="0,0,10,0" Height="43" IsEditable="False" Background="#171920" Foreground="#F4F2FA" BorderBrush="#343642" BorderThickness="1" Padding="11,8" SelectionChanged="GamesCombo_SelectionChanged" Style="{StaticResource MfgDarkComboBox}"/>
+         <TextBlock Text="Select Game" VerticalAlignment="Center" Margin="12,0,40,0" IsHitTestVisible="False" Foreground="#C3C0D2"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding SelectedIndex,ElementName=GamesCombo}" Value="-1"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid>
+        <Grid Grid.Column="1">
+         <ComboBox x:Name="HomeGraphicsApi" Height="43" AutomationProperties.Name="Select graphics API"/>
+         <TextBlock x:Name="ApiPrompt" IsHitTestVisible="False" Text="Graphics API" VerticalAlignment="Center" Margin="12,0,30,0" TextTrimming="CharacterEllipsis" Foreground="#B4B4C4"/>
+         <ComboBox SelectionChanged="KitGraphicsChanged" x:Name="KitApi" Visibility="Collapsed" Height="43" AutomationProperties.Name="DXVK API"/><TextBlock x:Name="KitPrompt" IsHitTestVisible="False" Text="Select graphics API" TextWrapping="Wrap" FontSize="{DynamicResource TypeCaption}" VerticalAlignment="Center" Margin="12,0,30,0" Foreground="#B4B4C4" Visibility="Collapsed"/>
+        </Grid>
+       </Grid>
+       <DockPanel Margin="0,7,0,0">
+        <Button Content="Browse executable" DockPanel.Dock="Right" Click="BrowseExe_Click" Padding="9,4" FontSize="12" Background="Transparent" BorderThickness="0" Foreground="#C9B3FF"/>
+        <TextBlock x:Name="ExeName" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+       </DockPanel>
+       <ProgressBar Height="3" x:Name="HomeProgress" Foreground="#B18BFF" Background="#323347" Visibility="Collapsed" IsIndeterminate="True"/>
+      </StackPanel>
+     </Border>
+     <StackPanel Margin="0,11,0,10">
+      <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><TextBlock Text="02" Foreground="#B292FF" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="0,1,10,0"/><TextBlock Text="Installation method" FontSize="17" Foreground="#F6F5FF" FontWeight="SemiBold"/></StackPanel>
+      <UniformGrid Columns="3" Margin="-5,0">
+       <RadioButton x:Name="HomeAddonMode" GroupName="HomeReleaseKind" AutomationProperties.Name="ReShade Add-on" Style="{StaticResource Route}" Checked="HomeMode_Checked" IsChecked="True">
+ <StackPanel><Path x:Name="LayersIcon" Data="M2,7 L13,2 24,7 13,12 Z M2,12 L13,17 24,12 M2,17 L13,22 24,17" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/>
+ <TextBlock Text="ReShade Add-on" Foreground="#F6F4FF" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
+ <TextBlock Text="Use existing ReShade" Foreground="#C3C0D2" FontSize="13" TextWrapping="Wrap"/></StackPanel></RadioButton>
+       <RadioButton x:Name="HomeStandaloneMode" GroupName="HomeReleaseKind" AutomationProperties.Name="Standalone" Style="{StaticResource Route}" Checked="HomeMode_Checked" >
+ <StackPanel><Path x:Name="WindowIcon" Data="M3,3 H22 V21 H3 Z M3,9 H22 M8,9 V21 M12,13 L15,15 12,17 M17,17 H19" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/>
+ <TextBlock Text="Standalone" Foreground="#F6F4FF" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
+ <TextBlock Text="Run without ReShade" Foreground="#C3C0D2" FontSize="13" TextWrapping="Wrap"/></StackPanel></RadioButton>
+       <RadioButton x:Name="HomeKitMode" GroupName="HomeReleaseKind" AutomationProperties.Name="Helper64" Style="{StaticResource Route}" Checked="HomeMode_Checked" >
+ <StackPanel><Path x:Name="ChipIcon" Data="M5,5 H21 V21 H5 Z M9,9 H17 V17 H9 Z M10,2 V5 M16,2 V5 M10,21 V24 M16,21 V24 M2,10 H5 M2,16 H5 M21,10 H24 M21,16 H24" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/>
+ <TextBlock Text="Helper64" Foreground="#F6F4FF" FontSize="16" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
+ <TextBlock Text="32-bit games with DXVK" Foreground="#C3C0D2" FontSize="13" TextWrapping="Wrap"/></StackPanel></RadioButton>
+      </UniformGrid>
+      <TextBlock x:Name="HomeAssetStatus" Foreground="#AADFCB" TextWrapping="Wrap" Margin="1,9,0,0"/>
+      <TextBlock x:Name="HomeStandaloneWarning" Foreground="#FFBF86" TextWrapping="Wrap" FontWeight="SemiBold" Margin="1,3,0,0"/>
+      <StackPanel x:Name="KitOptions" Visibility="Collapsed"><TextBlock Text="Only for games without anti-cheat. Antivirus may block files. Do not disable protection." TextWrapping="Wrap" Foreground="#FFBF86"/></StackPanel>
+     </StackPanel>
+     <Grid x:Name="HomeLower">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1.18*"/></Grid.ColumnDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <Border x:Name="ReleaseSheet" Style="{StaticResource Sheet}" Margin="0,0,10,0">
+       <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><TextBlock Text="03" Foreground="#B292FF" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="0,1,10,0"/><TextBlock Text="MFG Unlock version" FontSize="16" Foreground="#F6F5FF" FontWeight="SemiBold"/></StackPanel>
+        <DockPanel><Button DockPanel.Dock="Right" Content="↻" FontSize="20" Padding="10,3" Margin="6,0,0,0" Click="Refresh_Click" ToolTip="Refresh releases" AutomationProperties.Name="Refresh releases"/>
+         <ToggleButton x:Name="ChooseVersion" Background="#252636" BorderBrush="#45465D" Foreground="#F7F1FF" Padding="12,9" HorizontalContentAlignment="Stretch">
+          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border x:Name="Pick" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pick" Property="BorderBrush" Value="#BF97FF"/></Trigger><Trigger Property="IsChecked" Value="True"><Setter TargetName="Pick" Property="Background" Value="#382E53"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
+          <DockPanel><Path DockPanel.Dock="Right" Data="M1,1 L6,6 11,1" Stroke="#C2A7FF" StrokeThickness="1.7" VerticalAlignment="Center"/><TextBlock x:Name="SelectedReleaseText" FontWeight="SemiBold" Text="Select a release to continue" TextTrimming="CharacterEllipsis"/></DockPanel>
+         </ToggleButton>
+        </DockPanel>
+        <Button x:Name="NewBuild" Click="SelectLatest" Visibility="Collapsed" Foreground="#FFE2A4" Background="#392E21" BorderBrush="#74592B" Margin="0,6,0,0" Padding="6,4"><TextBlock x:Name="NewBuildText" TextWrapping="Wrap"/></Button>
+        <TextBlock x:Name="ReleaseSubhead" Style="{StaticResource Hint}" Margin="0,7,0,0"/>
+        <StackPanel Margin="0,10,0,0"><StackPanel.Style><Style TargetType="StackPanel"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=ChooseVersion}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></StackPanel.Style>
+         <Grid Grid.Row="1" Margin="0,0,0,11"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid><TextBox x:Name="SearchBox" Height="42" Padding="12,6" FontSize="{DynamicResource TypeBody}" VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged" ToolTip="Filter releases"/><TextBlock x:Name="SearchPlaceholder" Text="Search by version or release name" IsHitTestVisible="False" Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeSecondary}" Margin="13,0" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid><TextBlock Grid.Column="1" x:Name="ReleaseCount" Text="0 BUILDS" Foreground="#777583" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0,0,0"/></Grid><ListBox x:Name="ReleasesList" MaxHeight="210" SelectionChanged="ReleasesList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.Resources><Style TargetType="{x:Type ScrollBar}"><Setter Property="Width" Value="8"/><Setter Property="Background" Value="Transparent"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}"><Grid Background="Transparent" SnapsToDevicePixels="True"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb MinHeight="28"><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border x:Name="ThumbSurface" Background="{TemplateBinding Background}" CornerRadius="4" Margin="1,2"/></ControlTemplate></Thumb.Template><Thumb.Style><Style TargetType="{x:Type Thumb}"><Setter Property="Background" Value="#393743"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#665486"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="#8B70C4"/></Trigger></Style.Triggers></Style></Thumb.Style></Thumb></Track.Thumb></Track></Grid></ControlTemplate></Setter.Value></Setter></Style></ListBox.Resources><ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock local:LocalizedPresentation.PreserveOriginal="True" Text="{Binding Name}" Foreground="#F1EFF7" FontSize="{DynamicResource TypeBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Meta}" Foreground="#9391A0" FontSize="{DynamicResource TypeCaption}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/></StackPanel><Border Grid.Column="1" Background="#29233A" CornerRadius="8" Padding="9,5" VerticalAlignment="Center" Margin="0,0,8,0"><TextBlock Text="{Binding DisplayTag}" Foreground="#C9B9FF" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/></Border><Button Grid.Column="2" Content="ⓘ" Width="28" Height="28" MinWidth="0" Padding="0" FontSize="{DynamicResource TypeBody}" FontWeight="SemiBold" Background="#211D2C" BorderBrush="#403652" Foreground="#C9B9FF" VerticalAlignment="Center" ToolTip="View release notes" AutomationProperties.Name="View release notes" PreviewMouseLeftButtonDown="ReleaseNotesButton_PreviewMouseLeftButtonDown" Click="ReleaseNotesButton_Click"/></Grid></DataTemplate></ListBox.ItemTemplate></ListBox>
+        </StackPanel>
+        <StackPanel x:Name="HomeStandaloneOptions" Visibility="Collapsed" Margin="0,8,0,0">
+         <Expander Header="Proxy DLL" Foreground="#C5AEFF">
+          <StackPanel>   <ComboBox x:Name="HomeProxySlot" IsEditable="False" MinWidth="105" SelectionChanged="HomeProxy_Changed" Margin="0,0,8,4" AutomationProperties.Name="Proxy DLL"/>  <TextBlock x:Name="HomeStandaloneTarget" local:LocalizedPresentation.PreserveOriginal="True" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource TypeCaption}" Margin="0,4,0,0"/></StackPanel>
+         </Expander>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+      <Border x:Name="ComponentsSheet" Grid.Column="1" Style="{StaticResource Sheet}">
+       <StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><TextBlock Text="04" Foreground="#B292FF" FontSize="13" FontWeight="Bold" VerticalAlignment="Center" Margin="0,1,10,0"/><TextBlock Text="Components" FontSize="17" Foreground="#F6F5FF" FontWeight="SemiBold"/></StackPanel>
+        <TextBlock x:Name="HomeDependencies" Style="{StaticResource Hint}" Margin="0,0,0,8"/>
+        <CheckBox x:Name="SceneSelect" Content="Scene Feed  ·  NVIDIA Streamline" Checked="SceneSelection" Unchecked="SceneSelection"/>
+        <CheckBox Checked="SceneSelection" Unchecked="SceneSelection" x:Name="SceneDlss" Content="DLSS / DLAA" Margin="22,6,0,0"/>
+        <Button x:Name="RuntimeWizard" Content="Intel XeMFG  ·  Dynamic MFG  →" Click="SetupWizard_Click" FontSize="12" Foreground="#CBB6FF" HorizontalAlignment="Left" BorderThickness="0" Background="Transparent" Margin="0,4,0,0" Padding="0,4" ToolTip="DLL installation"/>
+        <TextBlock x:Name="SdkState" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+       </StackPanel>
+      </Border>
+     </Grid>
+     <Expander Header="Advanced settings" Foreground="#C9B3FF" Margin="1,8,0,6">
+      <StackPanel Margin="0,9,0,0"><TextBox x:Name="ExePathBox" IsReadOnly="True" Padding="8,5"/><TextBlock x:Name="InstallLocationText" Style="{StaticResource Hint}"/>
+       <WrapPanel Margin="0,8,0,0">
+        <Button Content="Open folder ↗" Click="OpenFolder_Click" Padding="10,6" Margin="0,0,6,6"/>
+        <Button Content="Runtime diagnostics" Click="RuntimeDiagnostics_Click" Padding="10,6" Margin="0,0,6,6"/>
+        <Button Content="View transactions" Click="InstallPreviewRestore_Click" Padding="10,6" Margin="0,0,6,6"/>
 
-  <RadioButton x:Name="HomeAddonMode" Style="{StaticResource ShellModeSelector}" Content="ReShade Add-on" GroupName="HomeReleaseKind" IsChecked="True" Checked="HomeMode_Checked" Margin="0,0,18,4" Foreground="{StaticResource Text}" FontWeight="SemiBold"/>
-  <RadioButton x:Name="HomeStandaloneMode" Style="{StaticResource ShellModeSelector}" Content="Standalone" GroupName="HomeReleaseKind" Checked="HomeMode_Checked" Margin="0,0,0,4" Foreground="{StaticResource Text}" FontWeight="SemiBold"/>
- </WrapPanel>
- <TextBlock x:Name="HomeAssetStatus" Foreground="{StaticResource Text}" TextWrapping="Wrap" FontSize="{DynamicResource TypeSecondary}"/>
- <TextBlock x:Name="ReleaseSubhead" Foreground="{StaticResource Muted}" TextWrapping="Wrap" FontSize="{DynamicResource TypeSecondary}" Margin="0,4,0,0"/>
-</StackPanel><Grid Grid.Row="1" Margin="0,0,0,11"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Grid><TextBox x:Name="SearchBox" Height="42" Padding="12,6" FontSize="{DynamicResource TypeBody}" VerticalContentAlignment="Center" TextChanged="SearchBox_TextChanged" ToolTip="Filter releases"/><TextBlock x:Name="SearchPlaceholder" Text="Search by version or release name" IsHitTestVisible="False" Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeSecondary}" Margin="13,0" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text.Length, ElementName=SearchBox}" Value="0"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock></Grid><TextBlock Grid.Column="1" x:Name="ReleaseCount" Text="0 BUILDS" Foreground="#777583" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" VerticalAlignment="Center" Margin="10,0,0,0"/></Grid><ListBox x:Name="ReleasesList" Grid.Row="2" SelectionChanged="ReleasesList_SelectionChanged" ScrollViewer.HorizontalScrollBarVisibility="Disabled"><ListBox.Resources><Style TargetType="{x:Type ScrollBar}"><Setter Property="Width" Value="8"/><Setter Property="Background" Value="Transparent"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="{x:Type ScrollBar}"><Grid Background="Transparent" SnapsToDevicePixels="True"><Track x:Name="PART_Track" IsDirectionReversed="True"><Track.Thumb><Thumb MinHeight="28"><Thumb.Template><ControlTemplate TargetType="{x:Type Thumb}"><Border x:Name="ThumbSurface" Background="{TemplateBinding Background}" CornerRadius="4" Margin="1,2"/></ControlTemplate></Thumb.Template><Thumb.Style><Style TargetType="{x:Type Thumb}"><Setter Property="Background" Value="#393743"/><Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#665486"/></Trigger><Trigger Property="IsDragging" Value="True"><Setter Property="Background" Value="#8B70C4"/></Trigger></Style.Triggers></Style></Thumb.Style></Thumb></Track.Thumb></Track></Grid></ControlTemplate></Setter.Value></Setter></Style></ListBox.Resources><ListBox.ItemTemplate><DataTemplate><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><StackPanel><TextBlock local:LocalizedPresentation.PreserveOriginal="True" Text="{Binding Name}" Foreground="#F1EFF7" FontSize="{DynamicResource TypeBody}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Text="{Binding Meta}" Foreground="#9391A0" FontSize="{DynamicResource TypeCaption}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/></StackPanel><Border Grid.Column="1" Background="#29233A" CornerRadius="8" Padding="9,5" VerticalAlignment="Center" Margin="0,0,8,0"><TextBlock Text="{Binding DisplayTag}" Foreground="#C9B9FF" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/></Border><Button Grid.Column="2" Content="ⓘ" Width="28" Height="28" MinWidth="0" Padding="0" FontSize="{DynamicResource TypeBody}" FontWeight="SemiBold" Background="#211D2C" BorderBrush="#403652" Foreground="#C9B9FF" VerticalAlignment="Center" ToolTip="View release notes" AutomationProperties.Name="View release notes" PreviewMouseLeftButtonDown="ReleaseNotesButton_PreviewMouseLeftButtonDown" Click="ReleaseNotesButton_Click"/></Grid></DataTemplate></ListBox.ItemTemplate></ListBox><StackPanel Grid.Row="3" Margin="0,10,0,0">
- <StackPanel x:Name="HomeStandaloneOptions" Visibility="Collapsed" Margin="0,0,0,8">
-  <WrapPanel>
-   <TextBlock Text="Proxy DLL" Foreground="{StaticResource Text}" VerticalAlignment="Center" Margin="0,0,8,4"/>
-   <ComboBox x:Name="HomeProxySlot" IsEditable="False" MinWidth="105" SelectionChanged="HomeProxy_Changed" Margin="0,0,8,4" AutomationProperties.Name="Proxy DLL"/>
-   <Button x:Name="HomeStandaloneRestore" Content="Restore" Click="HomeStandaloneRestore_Click" Padding="8,4" Margin="0,0,0,4"/>
-  </WrapPanel>
-  <TextBlock x:Name="HomeStandaloneTarget" local:LocalizedPresentation.PreserveOriginal="True" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource TypeCaption}" Margin="0,4,0,0"/>
-  <TextBlock x:Name="HomeStandaloneWarning" Foreground="#E6B78D" TextWrapping="Wrap" FontSize="{DynamicResource TypeCaption}" Margin="0,4,0,0"/>
- </StackPanel>
- <Button Content="How to use" Click="HomeHelp_Click" HorizontalAlignment="Left" Padding="10,5" Margin="0,0,0,6"/>
- <Button x:Name="HomeRemoveAddon" Content="Remove Add-on" HorizontalAlignment="Left" Click="HomeRemoveAddon_Click" Padding="8,4" Margin="0,0,0,6" Visibility="Collapsed"/>
- <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBlock x:Name="SelectedReleaseText" TextTrimming="CharacterEllipsis" Text="Select a release to continue" Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeSecondary}" VerticalAlignment="Center"/><Button x:Name="InstallButton" Grid.Column="1" Content="Install addon  →" Padding="17,11" Background="#704BD0" BorderBrush="#8E6FF0" IsEnabled="False" Click="Install_Click"/><Button Grid.Column="2" Content="↻" Width="32" Padding="0" Margin="6,0,0,0" Click="Refresh_Click" ToolTip="Refresh releases" AutomationProperties.Name="Refresh releases"/></Grid></StackPanel></Grid></Border>
-   </Grid>
-   <Border Grid.Row="2" Background="#12141A" BorderBrush="#292B35" BorderThickness="1" CornerRadius="12" Margin="0,18,0,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Button x:Name="LogToggle" Grid.Column="0" Content="Activity" Background="Transparent" BorderThickness="0" Padding="14,11" Click="LogToggle_Click"/><TextBlock x:Name="StatusText" Grid.Column="1" Text="Ready when you are" Foreground="#9693A1" FontSize="{DynamicResource TypeSecondary}" VerticalAlignment="Center"/><Button Grid.Column="2" Content="Clear" Background="Transparent" BorderThickness="0" Padding="12,8" Foreground="#8C8997" Click="ClearLog_Click"/></Grid></Border>
+        <Button Content="Scene Feed · Streamline ↓" Click="Scene_Click" Padding="10,6" Margin="0,0,6,6"/>
+       </WrapPanel><StackPanel Orientation="Horizontal"><Ellipse x:Name="GameStatusDot" Width="7" Height="7" Fill="#8CD8CB"/><TextBlock x:Name="GameStatusText" Foreground="#BCBBCF" Margin="8,0,0,0"/></StackPanel>
+      </StackPanel>
+     </Expander>
+    </StackPanel>
+   </ScrollViewer>
+   <Border Grid.Row="1" Background="#211D32" CornerRadius="13" Padding="13,10" BorderBrush="#403653" BorderThickness="1">
+    <DockPanel>
+     <Button x:Name="InstallButton" DockPanel.Dock="Right" Click="Install_Click" Content="Install" Background="#7754D3" BorderBrush="#A981FF" FontWeight="SemiBold" IsEnabled="False" Padding="19,11" Margin="10,0,0,0" VerticalAlignment="Center"/>
+     <WrapPanel DockPanel.Dock="Right" VerticalAlignment="Center"><Button x:Name="KitRestore" Content="Restore" Click="KitRestore_Click" Visibility="Collapsed"/>
+        <Button x:Name="HomeStandaloneRestore" Content="Restore" Click="HomeStandaloneRestore_Click" Padding="8,4" Visibility="Collapsed"/> <Button x:Name="HomeRemoveAddon" Content="Remove Add-on" HorizontalAlignment="Left" Click="HomeRemoveAddon_Click" Padding="8,4"  Visibility="Collapsed"/></WrapPanel>
+     <TextBlock x:Name="HomeSummary" Foreground="#E4D9FF" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </DockPanel>
+   </Border>
+   <Border Grid.Row="2" Background="#12141A" BorderBrush="#292B35" BorderThickness="1" CornerRadius="12" Margin="0,6,0,0"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Button x:Name="LogToggle" Grid.Column="0" Content="Activity" Background="Transparent" BorderThickness="0" Padding="14,11" Click="LogToggle_Click"/><TextBlock x:Name="StatusText" Grid.Column="1" Text="Ready when you are" TextTrimming="CharacterEllipsis" Foreground="#9693A1" FontSize="{DynamicResource TypeSecondary}" VerticalAlignment="Center"/><Button Grid.Column="2" Content="Clear" Background="Transparent" BorderThickness="0" Padding="12,8" Foreground="#8C8997" Click="ClearLog_Click"/></Grid></Border>
    <Border x:Name="LogPanel" Grid.Row="3" Visibility="Collapsed" Background="#0E1015" BorderBrush="#292B35" BorderThickness="1" CornerRadius="12" Margin="0,8,0,0" Padding="12" MaxHeight="125"><ScrollViewer VerticalScrollBarVisibility="Auto"><TextBlock x:Name="LogText" Foreground="#AFAABD" FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource TypeBody}" TextWrapping="Wrap"/></ScrollViewer></Border>
   </Grid><Grid x:Name="AboutPage" Grid.Row="1" Margin="30,26,30,24" Visibility="Collapsed"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-   <Grid Grid.Row="0" Margin="0,0,0,20"><StackPanel><TextBlock Text="RENO / ABOUT" Foreground="#A78BFA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="RenoDX MFG Unlocker" Foreground="{StaticResource Text}" Style="{StaticResource ShellTitle}" Margin="0,6,0,0"/><TextBlock Text="A little about the utility and the project behind the addon." Foreground="{StaticResource Muted}" FontSize="{DynamicResource TypeBody}" Margin="0,6,0,0"/></StackPanel></Grid>
-   <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
-    <Border Background="#17151F" BorderBrush="#4A3A68" BorderThickness="1" CornerRadius="16" Padding="20" Margin="0,0,0,14"><Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><Image Width="64" Height="64" Source="pack://application:,,,/Assets/RenoDX.png" Stretch="Uniform" Margin="0,0,18,0"/><StackPanel Grid.Column="1" VerticalAlignment="Center"><TextBlock Text="THE APPLICATION" Foreground="#B7A3EA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="RenoDX MFG Unlocker" Foreground="#F4F2FA" FontSize="{DynamicResource TypeHighlight}" FontWeight="SemiBold" Margin="0,4,0,0"/><TextBlock Text="A game library and independent utility for MFG Unlock settings, runtime installation, diagnostics and recovery." Foreground="#B9B6C4" FontSize="{DynamicResource TypeSecondary}" TextWrapping="Wrap" Margin="0,6,14,0"/></StackPanel><Border Grid.Column="2" Background="#211B2D" BorderBrush="#47385E" BorderThickness="1" CornerRadius="8" Padding="10,6" VerticalAlignment="Top"><TextBlock x:Name="AboutVersionText" Text="v1.6.0" Foreground="#D0C1F3" FontSize="{DynamicResource TypeSecondary}" FontWeight="SemiBold"/></Border></Grid></Border>
-    <UniformGrid x:Name="AboutFeaturesPanel" Columns="2" Margin="0,0,-10,4"/>
-    <Border Background="#211B2D" BorderBrush="#4B3A65" BorderThickness="1" CornerRadius="12" Padding="16" Margin="0,0,0,14"><StackPanel><TextBlock Text="Installed does not mean Active." FontSize="{DynamicResource TypeSection}" Foreground="#D1B9F7" FontWeight="SemiBold"/><TextBlock Text="DLL presence or successful installation does not prove active MFG. Support depends on the game, graphics API, addon, driver and runtime configuration." FontSize="{DynamicResource TypeSecondary}" Foreground="#BDB6CE" TextWrapping="Wrap" Margin="0,7,0,0"/></StackPanel></Border>
-    <Grid Margin="0,0,0,14"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-     <Border Grid.Column="0" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16" Padding="20"><StackPanel><TextBlock Text="APPLICATION DEVELOPER" Foreground="#A78BFA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="ExiZz" Foreground="#F4F2FA" FontSize="{DynamicResource TypeDialog}" FontWeight="SemiBold" Margin="0,8,0,0"/><TextBlock Text="Developer of RenoDX MFG Unlocker." Foreground="#AAA7B6" FontSize="{DynamicResource TypeSecondary}" Margin="0,5,0,16"/><Button HorizontalAlignment="Left" Click="DeveloperProfile_Click" Padding="13,9"><StackPanel Orientation="Horizontal"><TextBlock Text="GH" Foreground="#D4C6F6" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" Margin="0,0,8,0"/><TextBlock Text="View GitHub profile"/><TextBlock Text="  ↗" Foreground="#C9B9FF"/></StackPanel></Button></StackPanel></Border>
-     <Border Grid.Column="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="16" Padding="20"><StackPanel><TextBlock Text="ORIGINAL MFG UNLOCK PROJECT" Foreground="#A78BFA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="Mateus Jorge / mavismmg" Foreground="#F4F2FA" FontSize="{DynamicResource TypeDialog}" FontWeight="SemiBold" Margin="0,8,0,0"/><TextBlock Text="Original MFG Unlock addon project maintained in the MFGAdaUnlock-RenoDx repository." Foreground="#AAA7B6" FontSize="{DynamicResource TypeSecondary}" TextWrapping="Wrap" LineHeight="18" Margin="0,5,0,14"/><StackPanel Orientation="Horizontal"><Button Click="OriginalAuthor_Click" Padding="11,9" Margin="0,0,8,0"><StackPanel Orientation="Horizontal"><TextBlock Text="GH" Foreground="#D4C6F6" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold" Margin="0,0,7,0"/><TextBlock Text="View author profile"/></StackPanel></Button><Button Click="SourceRepository_Click" Padding="11,9"><StackPanel Orientation="Horizontal"><TextBlock Text="↗" Foreground="#C9B9FF" Margin="0,0,7,0"/><TextBlock Text="View source repository"/></StackPanel></Button></StackPanel></StackPanel></Border>
-    </Grid>
-    <Border Background="#111319" BorderBrush="#292B35" BorderThickness="1" CornerRadius="12" Padding="16,14"><StackPanel><TextBlock Text="CREDITS" Foreground="#A78BFA" FontSize="{DynamicResource TypeCaption}" FontWeight="Bold"/><TextBlock Text="Credits to the original MFG Unlock project and its contributors. RenoDX MFG Unlocker is an independent utility for selecting and installing published addon releases." Foreground="#A9A6B4" FontSize="{DynamicResource TypeSecondary}" TextWrapping="Wrap" LineHeight="17" Margin="0,6,0,0"/><TextBlock Text="Choose your game. Select a release. Install with confidence." Foreground="#D0C1F3" FontSize="{DynamicResource TypeSecondary}" FontWeight="SemiBold" Margin="0,9,0,0"/></StackPanel></Border>
-   </StackPanel></ScrollViewer>
+   <ScrollViewer Grid.RowSpan="2" x:Name="AboutScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <StackPanel Margin="0,0,12,8" MaxWidth="1020">
+     <DockPanel><Image Width="74" Height="74" Source="pack://application:,,,/Assets/RenoDX.png" Margin="0,0,16,0"/>
+      <StackPanel VerticalAlignment="Center"><TextBlock Text="RenoDX MFG Unlocker" FontSize="{DynamicResource TypeHighlight}" FontWeight="Bold" TextWrapping="Wrap"/>
+       <WrapPanel Margin="0,4"><TextBlock x:Name="AboutVersionText" Text="v1.8.0" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+        <Border Background="#163E32" CornerRadius="7" Padding="8,2" Margin="10,0"><TextBlock Text="Stable" Foreground="#7FE3B2" FontWeight="SemiBold"/></Border></WrapPanel>
+       <TextBlock Text="by ExiZz" Foreground="{StaticResource Muted}"/>
+      </StackPanel>
+     </DockPanel>
+     <TextBlock Text="Independent manager for installing, configuring and updating MFG Unlock." TextWrapping="Wrap" Margin="0,12,0,10"/>
+     <StackPanel x:Name="AboutActions"/>
+     <TextBlock Text="Installation method" FontSize="{DynamicResource TypeSection}" FontWeight="SemiBold" Margin="0,14,0,9" TextWrapping="Wrap"/>
+     <UniformGrid Columns="3" Margin="0,0,-10,0">
+      <Border CornerRadius="12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="13,10" Margin="0,0,10,0"> <StackPanel><Path  Data="M2,7 L13,2 24,7 13,12 Z M2,12 L13,17 24,12 M2,17 L13,22 24,17" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/><TextBlock Text="ReShade Add-on" FontWeight="SemiBold" Margin="0,5,0,3" TextWrapping="Wrap"/><TextBlock Foreground="{StaticResource Muted}" Text="x64 · ReShade" TextWrapping="Wrap"/></StackPanel></Border>
+      <Border CornerRadius="12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="13,10" Margin="0,0,10,0"> <StackPanel><Path  Data="M3,3 H22 V21 H3 Z M3,9 H22 M8,9 V21 M12,13 L15,15 12,17 M17,17 H19" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/><TextBlock Text="Standalone" FontWeight="SemiBold" Margin="0,5,0,3" TextWrapping="Wrap"/><TextBlock Foreground="{StaticResource Muted}" Text="Run without ReShade" TextWrapping="Wrap"/></StackPanel></Border>
+      <Border CornerRadius="12" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="1" Padding="13,10" Margin="0,0,10,0"> <StackPanel><Path  Data="M5,5 H21 V21 H5 Z M9,9 H17 V17 H9 Z M10,2 V5 M16,2 V5 M10,21 V24 M16,21 V24 M2,10 H5 M2,16 H5 M21,10 H24 M21,16 H24" Stroke="#C2A5FF" StrokeThickness="1.7" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="26" Height="25" HorizontalAlignment="Left"/><TextBlock Text="Helper64" FontWeight="SemiBold" Margin="0,5,0,3" TextWrapping="Wrap"/><TextBlock Foreground="{StaticResource Muted}" Text="32-bit games with DXVK" TextWrapping="Wrap"/></StackPanel></Border>
+     </UniformGrid>
+     <TextBlock Text="Key features" FontSize="{DynamicResource TypeSection}" FontWeight="SemiBold" Margin="0,14,0,9" TextWrapping="Wrap"/>
+     <UniformGrid x:Name="AboutFeaturesPanel" Columns="2"/>
+     <Border BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,1" Margin="0,8,0,12" Padding="0,0,0,10"><StackPanel>
+      <TextBlock Text="New in v1.8.0" FontSize="{DynamicResource TypeSection}" FontWeight="SemiBold" Margin="0,14,0,9" TextWrapping="Wrap"/>
+      <DockPanel Margin="0,3"><TextBlock Text="•" Foreground="#B697FF" Margin="0,0,9,0"/><TextBlock Text="Support for MFG Unlock 2.x and improved Adaptive Core" TextWrapping="Wrap"/></DockPanel>
+<DockPanel Margin="0,3"><TextBlock Text="•" Foreground="#B697FF" Margin="0,0,9,0"/><TextBlock Text="Helper64 with DXVK and expanded Scene Feed support" TextWrapping="Wrap"/></DockPanel>
+<DockPanel Margin="0,3"><TextBlock Text="•" Foreground="#B697FF" Margin="0,0,9,0"/><TextBlock Text="New Home, automatic library refresh and grouped installation plans" TextWrapping="Wrap"/></DockPanel>
+     </StackPanel></Border>
+     <UniformGrid Columns="2">
+      <StackPanel Margin="0,0,10,0"><TextBlock Text="APPLICATION DEVELOPER" FontSize="{DynamicResource TypeCaption}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/><TextBlock Text="ExiZz" FontSize="{DynamicResource TypeSection}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4"/><Button HorizontalAlignment="Left" Content="GitHub  ↗" Click="AboutRepo_Click" Padding="10,5"/></StackPanel>
+<StackPanel Margin="0,0,10,0"><TextBlock Text="ORIGINAL MFG UNLOCK PROJECT" FontSize="{DynamicResource TypeCaption}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/><TextBlock Text="Mateus Jorge / mavismmg" FontSize="{DynamicResource TypeSection}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,4"/><Button HorizontalAlignment="Left" Content="GitHub  ↗" Click="SourceRepository_Click" Padding="10,5"/></StackPanel>
+     </UniformGrid>
+     <TextBlock Text="Installation uses transactions and backups. Files on disk do not prove that a module loaded or that frame generation is active." Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,12,0,6"/>
+     <TextBlock Text="LICENSE   /   LICENSES   /   THIRD_PARTY_NOTICES.md" FontSize="{DynamicResource TypeCaption}" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+    </StackPanel>
+   </ScrollViewer>
   </Grid>
   <Grid x:Name="NvidiaComponentsPage" Margin="18,14,18,14" Visibility="Collapsed">
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -397,9 +518,9 @@
      <Border Style="{StaticResource ShellSectionCard}" Margin="0,0,0,12">
       <StackPanel>
        <TextBlock Text="Quick start" Style="{StaticResource GuideHeading}" Foreground="{StaticResource Purple}"/>
-       <TextBlock Text="Choose a game, its actual game executable, and its graphics API on Home." Style="{StaticResource GuideBody}"/>
-       <TextBlock Text="Choose ReShade Add-on if the game already uses ReShade. For a Direct3D 12 game without ReShade, choose Standalone and a free proxy slot the game loads." Style="{StaticResource GuideBody}"/>
-       <TextBlock Text="Review the exact destination and action in Preview. Close the game before confirming." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="Home detects x86 or x64 from the game EXE. Choose the actual graphics API, a version and any required components. Close the game, select Install or Update and confirm the grouped plan after checking the paths." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="Use ReShade Add-on with full add-on support or Standalone with a free proxy slot that the game loads." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="For x86 games without anti-cheat, choose Helper64 and select DX9 or DX11. The kit includes DXVK to translate graphics calls to Vulkan." Style="{StaticResource GuideBody}"/>
        <Button Content="Home" Click="Home_Click" HorizontalAlignment="Left" Padding="12,7" Margin="0,12,0,0"/>
       </StackPanel>
      </Border>
@@ -408,6 +529,8 @@
        <TextBlock Text="Manager and game component" Style="{StaticResource GuideHeading}"/>
        <TextBlock Text="RenoDX MFG Unlocker by ExiZz manages official downloads, installation, recovery and diagnostics. MFG Unlock by Mateus Jorge (mavismmg) and contributors runs inside supported games and handles frame generation." Style="{StaticResource GuideBody}"/>
        <TextBlock Text="Use one installation mode per game. Available actions depend on the selected release and the compatibility checks for this game." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="Scene Feed uses NVIDIA Streamline to add frame generation in supported games without native FG. DLSS/DLAA is experimental. Intel XeMFG is managed separately." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="An ASI Loader may coexist in another slot. Never replace an occupied proxy DLL. Different filenames alone do not guarantee compatibility." Style="{StaticResource GuideBody}"/>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource ShellSectionCard}" Margin="0,0,0,12">
@@ -415,6 +538,8 @@
        <TextBlock Text="Install and recover files" Style="{StaticResource GuideHeading}"/>
        <TextBlock Text="Preview shows the exact file and action. Removing a managed installation from a previously empty slot deletes its file. Restoring an installation with a verified backup puts back the previous bytes." Style="{StaticResource GuideBody}"/>
        <TextBlock Text="The manager checks the transaction and the current file hash. Unmanaged or modified DLLs cannot be removed through these actions." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="Adaptive Core detects settings automatically. Review changes before saving. Restore can undo individual values while keeping unrelated edits." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="After an INI change, check the values offered for restore. A conflict on the same setting blocks automatic replacement." Style="{StaticResource GuideBody}"/>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource ShellSectionCard}" Margin="0,0,0,12">
@@ -423,6 +548,8 @@
        <TextBlock Text="File installed: check the disk status on Home." Style="{StaticResource GuideBody}"/>
        <TextBlock Text="Module loaded: check Runtime Diagnostics for the current game process." Style="{StaticResource GuideBody}"/>
        <TextBlock Text="Frame generation active: check the MFG Unlock panel and runtime evidence during gameplay. A loaded module alone cannot confirm active frame generation." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="In The Witcher DX9, no_depth can prevent DLAA even when FG works. Vulkan and x86 DX11 have not been verified in game." Style="{StaticResource GuideBody}"/>
+       <TextBlock Text="Antivirus may block Standalone or Helper64. Stop and review Protection history. Do not disable protection or bypass quarantine." Style="{StaticResource GuideBody}"/>
       </StackPanel>
      </Border>
      <Border Style="{StaticResource ShellSectionCard}" Margin="0,0,0,12">

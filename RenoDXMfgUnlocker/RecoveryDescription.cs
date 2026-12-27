@@ -15,6 +15,7 @@ internal static class RecoveryDescription
     {
         if (!info.ManifestVerified || info.Files.Count == 0) return "Unknown operation";
         var paths = info.Files.Select(file => file.RelativeTargetPath).ToArray();
+        if(paths.Any(p=>p.EndsWith("MFGUnlockHelper64.exe",StringComparison.OrdinalIgnoreCase)))return "MFG Unlock · Helper64 + DXVK";
         if (paths.All(IsConfig)) return "Configuration changes";
         if (paths.All(path => Path.GetFileName(path).Equals("renodx-mfgunlock.addon64", StringComparison.OrdinalIgnoreCase)))
             return info.Files.All(file => file.OriginalBackupVerified) ? "MFG Unlock update" : "MFG Unlock addon";

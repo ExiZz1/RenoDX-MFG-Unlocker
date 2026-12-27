@@ -95,7 +95,7 @@ internal static class EvidencePolicy
                 || !Hash(source.GitSha1, 40) || !Hash(source.Sha256) || source.Text is null)
                 throw new InvalidDataException("Invalid source evidence.");
             var bytes = new UTF8Encoding(false, true).GetBytes(source.Text);
-            if (bytes.Length > 512 * 1024 || (total += bytes.Length) > 6 * 1024 * 1024
+            if (bytes.Length > 512 * 1024 || (total += bytes.Length) > MfgUpstreamSettingsAnalyzer.MaximumSourceBytes
                 || !GitBlob(bytes).Equals(source.GitSha1, StringComparison.OrdinalIgnoreCase)
                 || !Id(bytes).Equals(source.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Source evidence integrity failed.");

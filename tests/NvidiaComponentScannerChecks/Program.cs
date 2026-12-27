@@ -13,6 +13,10 @@ if(args.Length==3&&args[0]=="--phase4e-case"){AdaptivePhase4EChecks.Case(args[1]
 if(args.Length==3&&args[0]=="--phase4d-case"){AdaptivePhase4DChecks.Case(args[1],args[2]);return;}
 if(args.Length==3&&args[0]=="--phase4c-benchmark"){AdaptivePhase4CChecks.Benchmark(args[1],args[2]);return;}
 if(args.Length==3&&args[0]=="--phase4b-benchmark"){AdaptivePhase4BChecks.Benchmark(args[1],args[2]);return;}
+if(args.Length==2&&args[0]=="--home-probe"){HomeProbe.Run(args[1]);return;}
+if(args.Length==2&&args[0]=="--preview-render"){HomeVisual.Preview(args[1]);return;}
+if(args.Length==2&&args[0]=="--stable-render"){HomeVisual.Stable(args[1]);return;}
+if(args.Length==2&&args[0]=="--home-render"){HomeVisual.Capture(args[1]);return;}
 if(args.Length==3&&args[0]=="--integration-case"){SemanticPhase3CChecks.Case(args[1],args[2]);return;}
 if(args.Length==3&&args[0]=="--integration-holdout"){await SemanticPhase3CChecks.Holdout(args[1],args[2]);return;}
 
@@ -243,6 +247,16 @@ checks.Add(("rc4 hosted readiness distinguishes disk hashes from the cache and p
 checks.Add(("rc9 provider-only change leaves identical Streamline files untouched and restores provider",ProviderOnlyCycle));
 checks.Add(("Windows symbolic link specifically is rejected (no junction fallback)",TransactionRejectsSymbolicLinkOnly));
 checks.AddRange(StandalonePhase1Checks.All());
+checks.Add(("dev3 library availability and distribution updates",HomeChecks.Discovery));
+checks.Add(("dev2 combined plan",HomeChecks.Bundle));
+checks.Add(("dev2 controlled configuration restore",HomeChecks.Merge));
+checks.Add(("v180 DX11 clean install without full tree", MultiChecks.CleanDx11));
+checks.Add(("v180 Add-on verified cycles",MultiChecks.HostCycles));
+checks.Add(("v180 Helper64 2.1.0 and Vulkan frontend",MultiChecks.HelperAndFront));
+checks.Add(("v180 maintenance",MultiChecks.Maintenance));
+checks.Add(("v180 standalone asset independent from source outage",MultiChecks.BinaryOnly));
+checks.Add(("v180 kits", MultiChecks.Kits));
+checks.Add(("v180 pinned releases", MultiChecks.Run));
 checks.Add(("v171 transaction verified standalone real binary", Adaptive171Checks.Transaction));
 checks.Add(("v171 autonomous direct scalar read across official hosts", Adaptive171Checks.Autonomous));
 checks.Add(("v171 signed fallback isolation and rollback", Adaptive171Checks.Fallback));

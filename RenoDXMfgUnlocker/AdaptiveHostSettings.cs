@@ -203,6 +203,7 @@ internal static class AdaptiveHostSettings
                 entry.Type=="Boolean" ? [new("0","Off"),new("1","On")] : [],entry.Section,entry)
                 { AdaptiveIdentity = finding.Id, MetadataTrust="Verified upstream configuration reader" });
         }
+        AddFeed(session,snapshot,definitions);
         AddRuntimePreferences(session,snapshot,definitions);
         return definitions.ToArray();
     }
@@ -259,6 +260,41 @@ internal static class AdaptiveHostSettings
         if(Contains(body,"const int third_ms = GetPrivateProfileIntW ( L\"FrameWarp\" , L\"ThirdPersonLeadMs\" , 8 , Ini ( ) . c_str ( ) ) ; g_third_lead_us . store ( uint64_t ( std :: clamp ( third_ms , 0 , 200 ) ) * 1000 , std :: memory_order_relaxed ) ;") &&
             Contains(tokens,"lead_us = ( std :: min ) ( lead_us , double ( g_third_lead_us . load ( std :: memory_order_relaxed ) ) ) ;"))
             Add("ThirdPersonLeadMs",8,"Third-person lead limit in milliseconds, capped by the current lead.",200);
+    }
+
+    private static void AddFeed(ReviewAnalysisSession session,EvidenceSnapshot snapshot,List<MfgUnlockSettingDefinition> result)
+    {
+        const string dir=Prefix+"scene_feed/", live=dir+"vendor/scene_feed/live.cpp";
+        var docs=session.Index.Documents;
+        string Shape(string file)=>docs.TryGetValue(file,out var tokens)?string.Join(" ",tokens.Select(t=>t.Text)):"";
+        var host=Shape(dir+"feed_host.cpp");var read=Shape(live);
+        var shim=Shape(dir+"shim_impl.cpp");var parser=Shape(dir+"shim/ui_host.h");
+        var defaults=Shape(dir+"vendor/scene_feed/live_policy.h");
+        if(!shim.Contains("SettingsPath ( const char * ) { return host :: SettingsFile ( ) ; }") ||
+            !host.Contains("GetModuleFileNameW ( nullptr , path , DWORD ( std :: size ( path ) ) )") ||
+            !host.Contains("return file + L\"MFGAdaUnlock.ini\" ;") ||
+            !read.Contains("const std :: wstring path = standalone_ui :: SettingsPath ( \"RTX40MFG-UI.ini\" ) ;") ||
+            !read.Contains("standalone_ui :: ReadOnOff ( L\"SceneFeed\" , key , path . c_str ( ) , Setting :: eMissing ) ; return value == Setting :: eOn ? true : value == Setting :: eOff ? false : missing ;") ||
+            !parser.Contains("GetPrivateProfileStringW ( section , key , L\"\" , value , DWORD ( std :: size ( value ) ) , path )") ||
+            !parser.Contains("L\"1\" , L\"true\" , L\"on\" } ) if ( ! _wcsicmp ( value , on ) ) return Setting :: eOn ;") ||
+            !parser.Contains("L\"0\" , L\"false\" , L\"off\" } ) if ( ! _wcsicmp ( value , off ) ) return Setting :: eOff ;"))return;
+        foreach(var (key,description) in new[]{
+            ("Dlss","Allow DLSS in Scene Feed where supported. Requires the matching runtime."),
+            ("FrameGeneration","Allow generation in Scene Feed. Disable for DLSS/DLAA alone on the DLSS-G route."),
+            ("GameSpeed","Limit speed for games whose simulation follows the frame rate."),
+            ("Jitter","Offset the viewport while DLSS runs. Disabling may reduce vibration but roughen edges.")}){
+            var field=char.ToLowerInvariant(key[0])+key[1..];
+            var assignment=$"settings . {field} = ";
+            if(!defaults.Contains($"bool {field} = true ;") || read.Split(assignment).Length!=2 ||
+                !read.Contains($"{assignment}flag ( L\"{key}\" , settings . {field} ) ;") ||
+                CompetingWriter(session,"SceneFeed",key))continue;
+            var refs=docs[live].Where(t=>t.Literal==key).ToArray();
+            if(refs.Length!=1||refs[0].Conditions.Length!=0)continue;
+            var entry=new MfgCatalogEntry("MFGAdaUnlock.ini","SceneFeed",key,"Boolean","1","0.0.0",null,"Advanced",description,
+                $"https://github.com/mavismmg/MFGAdaUnlock-RenoDx/blob/{snapshot.Binding.Commit}/{live}#L{refs[0].Source.Line}",true);
+            result.Add(new(key,"Scene Feed · "+key,description,"1",true,[new("0","Off"),new("1","On")],"SceneFeed",entry)
+                {AdaptiveIdentity="MFGAdaUnlock.ini|SceneFeed|"+key,MetadataTrust="Verified upstream configuration reader"});
+        }
     }
 
     private static bool CompetingWriter(ReviewAnalysisSession session,string section,string key) =>

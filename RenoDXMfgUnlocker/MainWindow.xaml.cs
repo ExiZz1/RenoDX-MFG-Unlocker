@@ -99,13 +99,15 @@ public partial class MainWindow : Window
         InitializeUpstreamReleaseNotice();
         StateChanged += (_, _) => RefreshWindowCommandLanguage();
         streamlineLocalArchiveValidator = new StreamlineLocalArchiveValidator(streamlineDownloads.DownloadsDirectory);
-        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.7.1";
+        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.8.0";
         AppVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         AboutVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         ApplicationReleaseStatus.Apply(HomeReleaseBadge,HomeReleaseStatusText,appVersion);
         GamesCombo.ItemsSource = games;
         GamesCombo.DisplayMemberPath = "Name";
         ReleasesList.ItemsSource = visibleReleases;
+
+        KitApi.ItemsSource=new[]{"DX9","DX11"}; KitApi.SelectedIndex=-1; KitApi.Style=GamesCombo.Style;
         HomeProxySlot.ItemsSource = StandalonePlan.Slots;
         HomeProxySlot.Style = GamesCombo.Style;
         HomeProxySlot.SelectedIndex = 0;
@@ -140,15 +142,16 @@ public partial class MainWindow : Window
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
     {
-        ScanSteamGames();
+        StartDiscovery();
         if(applicationPreferences.CheckUpdatesAtLaunch) _ = CheckApplicationUpdatesAtLaunchAsync();
         _ = CheckUpstreamReleaseNoticeAsync();
         await LoadReleasesAsync();
     }
 
-    private void ScanSteamGames()
+    private static (Game[] Games,string[] Roots,HashSet<string> Excluded) DiscoverSteam()
     {
-        excludedSteamRoots.Clear();
+        var excludedSteamRoots=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var games=new List<Game>();
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
         if (!string.IsNullOrEmpty(pf)) { var p = Path.Combine(pf, "Steam"); if (Directory.Exists(p)) roots.Add(p); }
@@ -157,7 +160,7 @@ public partial class MainWindow : Window
             using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
             if (key?.GetValue("SteamPath") is string steam && Directory.Exists(steam)) roots.Add(steam.Replace('/', '\\'));
         } catch { }
-        librarySteamRoots = roots.ToArray();
+
         var libraries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots)
         {
@@ -190,8 +193,10 @@ public partial class MainWindow : Window
             }
         }
         var distinct = games.GroupBy(g => g.Path, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).OrderBy(g => g.Name).ToArray();
-        games.Clear(); foreach (var game in distinct) games.Add(game);
-        IntegrateDiscoveredGames();
+        return (distinct,roots.ToArray(),excludedSteamRoots);
+    }
+    private void RenderSteamCount()
+    {
         var steamCount=games.Count(game=>GameLibrary.ValidAppId(game.AppId));
         GameStatusText.Text = steamCount == 0 ? "No Steam libraries found · browse to an EXE" : $"Found {steamCount} Steam game{(steamCount == 1 ? "" : "s")}";
         GameStatusDot.Fill = steamCount == 0 ? new SolidColorBrush(Color.FromRgb(100, 97, 111)) : new SolidColorBrush(Color.FromRgb(167, 139, 250));
@@ -214,11 +219,11 @@ public partial class MainWindow : Window
         catch (Exception ex) when (GameLibrary.IsStorageError(ex)) { return ""; }
     }
 
-    private async Task LoadReleasesAsync()
+    private async Task LoadReleasesAsync(bool silent=false)
     {
         if (releasesLoading || AnyFileOperationBusy) return;
         releasesLoading = true;
-        SetBusy(true, "Loading published releases…");
+        if(!silent)SetBusy(true, "Loading published releases…");
         try
         {
             var found = new List<Release>();
@@ -249,21 +254,26 @@ public partial class MainWindow : Window
                 }
                 if (items.Length < 100) break;
             }
+            if(silent&&AnyFileOperationBusy)return;
+            releaseOffline=false;lastReleaseCheck=DateTimeOffset.Now;
             latestLibraryAddon = latestAddon;
             latestLibraryAddonUtc = DateTimeOffset.UtcNow;
             allReleases.Clear(); foreach (var release in found) allReleases.Add(release);
             FilterReleases();
+            await RememberPackages(false);
             RenderStandaloneControls();
-            SetStatus($"Loaded {allReleases.Count} published releases");
+            if(!silent)SetStatus($"Loaded {allReleases.Count} published releases");
             Log($"Loaded {allReleases.Count} published release assets from GitHub.");
         }
         catch (Exception ex)
         {
             SetStatus("Couldn't load releases · check your connection and refresh");
             Log("Release loading failed: " + ex.Message);
-            ShowThemeDialog("Release loading failed", "Could not load releases from GitHub. Check your connection and try Refresh.\n\n" + ex.Message, isError: true);
+            releaseOffline=true;lastReleaseCheck=DateTimeOffset.Now;
+            await RememberPackages(true);
+            if(!silent)ShowThemeDialog("Release loading failed", "Could not load releases from GitHub. Check your connection and try Refresh.\n\n" + ex.Message, isError: true);
         }
-        finally { releasesLoading = false; SetBusy(false, null); }
+        finally { releasesLoading = false; if(!silent)SetBusy(false, null); RenderStandaloneControls();if(GameLibraryPage.IsVisible)RefreshLibrary(); }
     }
 
     private void FilterReleases()
@@ -276,7 +286,9 @@ public partial class MainWindow : Window
             HomeReleaseView.Query = SearchBox.Text?.Trim() ?? "";
             foreach (var release in allReleases.Where(r => HomeReleaseView.Includes(r.Asset, r.Name)))
                 visibleReleases.Add(release);
-            ReleasesList.SelectedItem = visibleReleases.FirstOrDefault(r => r.Asset.AssetId == HomeReleaseView.SelectedAssetIdentity);
+            ReleasesList.SelectedItem = visibleReleases.FirstOrDefault(r => r.Asset.AssetId == HomeReleaseView.SelectedAssetIdentity)
+                ?? visibleReleases.FirstOrDefault(r=>!r.Asset.Prerelease)??visibleReleases.FirstOrDefault();
+            if(ReleasesList.SelectedItem is Release choice && HomeReleaseView.SelectedAssetIdentity!=choice.Asset.AssetId){HomeReleaseView.SelectedAssetIdentity=choice.Asset.AssetId;homeAssetSelectionRevision++;}
         }
         finally { changingHomeReleaseView = false; }
         ReleaseCount.Text = $"{visibleReleases.Count} BUILDS";
@@ -289,6 +301,7 @@ public partial class MainWindow : Window
     {
         if (GamesCombo is null || ExePathBox is null) return;
         var selectionRevision = ++executableSelectionRevision;
+        targetSearch?.Cancel();searchingTarget=false;SceneSelect.IsChecked=false;
         InvalidateInstallPreview();
         installOperationCancellation?.Cancel();
         explicitComponentTargetDirectory = null;
@@ -302,8 +315,23 @@ public partial class MainWindow : Window
         SetStatus($"Searching {game.Name} for executables…");
         if (GameLibrary.ValidExecutable(selectedGameRoot, librarySelectedExe)) { SetExe(librarySelectedExe!, showMismatch: false); return; }
         if (replayingNavigation) { UpdateNvidiaComponentContext(); return; }
-        executableCandidates = FindExecutables(selectedGameRoot);
-        var automatic = GameExecutableSelection.Automatic(selectedGameRoot,game.AppId,executableCandidates,gameLibrary.Find(selectedGameRoot)?.Executable ?? applicationPreferences.ConfirmedExe(selectedGameRoot));
+        var folder=selectedGameRoot;
+        var confirmed=gameLibrary.Find(folder)?.Executable ?? applicationPreferences.ConfirmedExe(folder);
+        string? automatic;
+        using var request=new CancellationTokenSource();
+        targetSearch=request;searchingTarget=true;RenderStandaloneControls();
+        try{
+            var results=await Task.Run(()=>{
+                var files=ExecutableCandidatePolicy.Discover(folder,false,request.Token).ToList();
+                request.Token.ThrowIfCancellationRequested();
+                return (files,selected:GameExecutableSelection.Automatic(folder,game.AppId,files,confirmed));
+            },request.Token);
+            if(selectionRevision!=executableSelectionRevision||selectedExe!=null||request.IsCancellationRequested)return;
+            (executableCandidates,automatic)=results;
+        }catch(OperationCanceledException){return;}
+        catch(Exception ex){if(selectionRevision==executableSelectionRevision)SetStatus(ex.Message);return;}
+        finally{if(targetSearch==request){targetSearch=null;searchingTarget=false;RenderStandaloneControls();}}
+
         if (automatic is not null) { SetExe(automatic, showMismatch: false); return; }
         UpdateNvidiaComponentContext();
         if (executableCandidates.Count > 1)
@@ -357,7 +385,8 @@ public partial class MainWindow : Window
     {
         if (InstallButton is not null && ReleasesList is not null)
             InstallButton.IsEnabled = !AnyFileOperationBusy && ReleasesList.SelectedItem is Release selected && HasCurrentExecutable()
-                && (selected.Asset.Kind == MfgAssetKind.Addon || !selected.Asset.Prerelease && ReShadeApi == ReShadeGraphicsApi.Direct3D12 &&
+                && (selected.Asset.Kind==MfgAssetKind.Helper ? architecture=="x86" : architecture=="x64")
+                && (selected.Asset.Kind == MfgAssetKind.Addon || !selected.Asset.Prerelease && (selected.Asset.Kind==MfgAssetKind.Helper||ReShadeApi != ReShadeGraphicsApi.Unknown) &&
                     selected.Asset.Digest.StartsWith("sha256:", StringComparison.Ordinal) && EvidencePolicy.Hash(selected.Asset.Digest[7..]));
     }
     private static List<string> FindExecutables(string folder) => ExecutableCandidatePolicy.Discover(folder).ToList();
@@ -418,6 +447,8 @@ public partial class MainWindow : Window
             return;
         }
         ResetAdaptiveContext();
+        if(!SamePath(selectedExe,fullPath)){executableSelectionRevision++;autoRoutePending=true;KitApi.SelectedIndex=-1;SceneSelect.IsChecked=false;}
+        targetSearch?.Cancel();
         selectedExe = fullPath;
         RequestAddonInspection();
         ExePathBox.Text = fullPath;
@@ -792,21 +823,63 @@ public partial class MainWindow : Window
         _ = RefreshInstallComponentsPreviewAsync();
     }
 
-    private bool ShowThemeConfirmation(string title, string message, Window? owner = null)
+    private bool ShowThemeConfirmation(string title, string message, Window? owner = null,string? details=null)
     {
-        var dialog = new Window { Title = title, Owner = owner ?? this, WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height, Width = 500, ShowInTaskbar = false, Icon = Icon };
+        var parent=owner??this;
+        var dialog=CreateConfirmation(title,message,details,DesktopWindowLayout.WorkArea(parent));
+        dialog.Owner=parent;
+        return dialog.ShowDialog()==true;
+    }
+
+    internal Window CreateConfirmation(string title,string message,string? details,Rect work)
+    {
+        var dialog = new Window { Title = title, WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent, ResizeMode = ResizeMode.NoResize, SizeToContent = SizeToContent.Height, Width = 500, ShowInTaskbar = false, Icon = Icon };
         dialog.SetResourceReference(FontFamilyProperty, "InterfaceFont");
         dialog.SetResourceReference(FontSizeProperty, "TypeBody");
         var shell = new Border { Background = new SolidColorBrush(Color.FromRgb(19, 21, 27)), BorderBrush = new SolidColorBrush(Color.FromRgb(112, 75, 208)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(16), Padding = new Thickness(22) };
         var grid = new Grid(); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         var heading = new TextBlock { Text = title, Foreground = new SolidColorBrush(Color.FromRgb(244, 242, 250)), FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) }.WithType(18);
         var body = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Color.FromRgb(196, 193, 207)), Margin = new Thickness(0, 0, 0, 20) }.WithType(13);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        Panel buttons = details==null?new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right}:new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "Cancel", MinWidth = 92, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(0, 0, 8, 0) };
         var confirm = new Button { Content = "Confirm", MinWidth = 98, Padding = new Thickness(16, 8, 16, 8), Background = new SolidColorBrush(Color.FromRgb(112, 75, 208)), BorderBrush = new SolidColorBrush(Color.FromRgb(167, 139, 250)) };
         cancel.Click += (_, _) => dialog.DialogResult = false; confirm.Click += (_, _) => dialog.DialogResult = true;
-        var bodyScroll = new ScrollViewer { Content = body, MaxHeight = Math.Max(160, Math.Min(SystemParameters.WorkArea.Height, ActualHeight) - 210), VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; bodyScroll.Resources.Add(typeof(System.Windows.Controls.Primitives.ScrollBar), FindResource("PremiumScrollBar")); buttons.Children.Add(cancel); buttons.Children.Add(confirm); Grid.SetRow(bodyScroll, 1); Grid.SetRow(buttons, 2); grid.Children.Add(heading); grid.Children.Add(bodyScroll); grid.Children.Add(buttons); shell.Child = grid; dialog.Content = shell;
-        return dialog.ShowDialog() == true;
+        var content=new StackPanel();
+        content.Children.Add(body);
+        var bodyScroll=new ScrollViewer{Content=content,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+        if(details!=null){
+            // Constrain the entire dialog, reserving footer space before sizing the scrollable plan.
+            dialog.MaxHeight=Math.Max(1,Math.Min(760,work.Height-32));
+            dialog.Width=Math.Max(1,Math.Min(540,work.Width-32));
+            dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+            dialog.Left=work.Left+(work.Width-dialog.Width)/2;
+            dialog.Top=work.Top+(work.Height-dialog.MaxHeight)/2;
+            dialog.SizeChanged+=(_,_)=>dialog.Top=work.Top+Math.Max(0,(work.Height-dialog.ActualHeight)/2);
+            shell.MaxHeight=dialog.MaxHeight;
+            grid.RowDefinitions[1].Height=new GridLength(1,GridUnitType.Star);
+            buttons.Margin=new Thickness(0,10,0,0);
+            cancel.Margin=new Thickness(0,4,8,0);
+            confirm.Margin=new Thickness(0,4,0,0);
+            foreach(var button in new[]{cancel,confirm}){
+                button.MaxWidth=Math.Max(100,dialog.Width-58);
+                button.Content=new TextBlock{Text=LT((string)button.Content),TextWrapping=TextWrapping.Wrap};
+            }
+            var technical=new ScrollViewer{MaxHeight=Math.Min(295,dialog.MaxHeight*.38),
+                HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
+                Content=new TextBlock{Text=details,TextWrapping=TextWrapping.Wrap,Foreground=body.Foreground,Margin=new Thickness(0,8,8,8)}};
+            technical.Resources.Add(typeof(ScrollBar),FindResource("PremiumScrollBar"));
+            var expander=new Expander{Header=LT("Details")+" · SHA-256",Foreground=body.Foreground,
+                HorizontalContentAlignment=HorizontalAlignment.Stretch,Content=technical};
+            expander.Expanded+=(_,_)=>expander.Dispatcher.InvokeAsync(()=>expander.BringIntoView(),System.Windows.Threading.DispatcherPriority.Loaded);
+            content.Children.Add(expander);
+        }else bodyScroll.MaxHeight=Math.Max(160,Math.Min(SystemParameters.WorkArea.Height,ActualHeight)-210);
+        bodyScroll.Resources.Add(typeof(ScrollBar),FindResource("PremiumScrollBar"));
+        buttons.Children.Add(cancel);buttons.Children.Add(confirm);
+        Grid.SetRow(bodyScroll,1);Grid.SetRow(buttons,2);
+        grid.Children.Add(heading);grid.Children.Add(bodyScroll);grid.Children.Add(buttons);
+        shell.Child=grid;dialog.Content=shell;
+        return dialog;
     }
 
     private void InvalidateInstallPreview()
@@ -1045,9 +1118,11 @@ public partial class MainWindow : Window
                 }
             }
             MfgUnlockSettingDefinition[] additional=[];
-            if (ReShadeApi == ReShadeGraphicsApi.Direct3D12 && identity.Exists)
+            if (identity.Exists)
             {
-                try { additional=await Task.Run(() => AdaptiveHostSettings.Additional(AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash).Match,settingsCatalogStore.HostCatalog)); }
+                try { var api=ReShadeApi; additional=await Task.Run(() => {
+                    var snapshot=AdaptiveStore.ApplicationBinding(identity.Version,identity.Hash).Match;
+                    return snapshot!=null && StandalonePlan.Supports(api,snapshot)?AdaptiveHostSettings.Additional(snapshot,settingsCatalogStore.HostCatalog):Array.Empty<MfgUnlockSettingDefinition>(); }); }
                 catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
                 { settingsCatalogError=ex.Message; }
             }
@@ -1101,7 +1176,7 @@ public partial class MainWindow : Window
                 (d.Service.IsStandaloneWriter && d.Rows.Count(r => MfgSettingsLayout.IsMethodKey(r.Definition.Key) && r.CanEdit) == 2 ? 1 : 0))
             : 0;
         SetMfgText(MfgWritableCountText, l => l.Format("Settings writable in this view: {0}", writable));
-        var target = HasCurrentExecutable() ? Path.GetDirectoryName(selectedExe!) : null;
+        var target = HasCurrentExecutable() ? Path.GetDirectoryName(settingsStandalone.IsChecked==true&&mfgSettingsExePath==selectedExe&&mfgSettingsSnapshot!=null?mfgSettingsSnapshot.ConfigPath:selectedExe!) : null;
         MfgTargetIniText.Visibility = target is null ? Visibility.Collapsed : Visibility.Visible;
         if (target is not null)
             SetMfgText(MfgTargetIniText, l => l.Lookup("Configuration target") + " · " +
@@ -1145,7 +1220,7 @@ public partial class MainWindow : Window
         var exe=mfgSettingsExePath;var addon=Path.Combine(Path.GetDirectoryName(exe)!,"renodx-mfgunlock.addon64");var addonHash=mfgSettingsAddonHash;var root=mfgSettingsSnapshot.AllowedRoot;
         var gameName = (GamesCombo.SelectedItem as Game)?.Name ?? Path.GetFileName(exe);
         bool CanWrite(){try{return !IsSelectedGameProcessRunning(exe,out _) && (settingsStandalone.IsChecked == true
-            ? StandalonePlan.FoundBeside(exe).Single().Artifact.Sha256.Equals(addonHash,StringComparison.OrdinalIgnoreCase)
+            ? StandalonePlan.FoundBeside(mfgSettingsSnapshot.ConfigPath).Single().Artifact.Sha256.Equals(addonHash,StringComparison.OrdinalIgnoreCase)
             : !StandalonePlan.FoundBeside(exe).Any()&&File.Exists(addon)&&(File.GetAttributes(addon)&FileAttributes.ReparsePoint)==0&&MfgUnlockSettingsService.GetSha256(File.ReadAllBytes(addon))==addonHash);}catch{return false;}}
         var edits=PendingMfgEdits();
         if(edits.Length==0)return false;
@@ -1348,13 +1423,13 @@ public partial class MainWindow : Window
         try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
         catch (Exception ex) { ShowThemeDialog("Couldn't open link", "The link could not be opened in your browser. You can copy this address and open it manually:\n\n" + url + "\n\n" + ex.Message, isError: true); }
     }
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await LoadReleasesAsync();
+    private async void Refresh_Click(object sender, RoutedEventArgs e) {RefreshDiscovery(); await LoadReleasesAsync();}
     private void SearchBox_TextChanged(object sender, System.Windows.Controls.TextChangedEventArgs e) { if (visibleReleases is not null) FilterReleases(); }
     private void ReleasesList_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (InstallButton is null) return;
         var release = ReleasesList.SelectedItem as Release;
-        if (!changingHomeReleaseView) { HomeReleaseView.SelectedAssetIdentity = release?.Asset.AssetId; homeAssetSelectionRevision++; }
+        if (!changingHomeReleaseView) { if(release!=null) ChooseVersion.IsChecked=false; HomeReleaseView.SelectedAssetIdentity = release?.Asset.AssetId; homeAssetSelectionRevision++; }
         SelectedReleaseText.Text = release is null ? "Select a release to continue" : $"{release.DisplayTag}  ·  {release.AssetName}";
         RenderStandaloneControls();
     }
@@ -1549,6 +1624,7 @@ public partial class MainWindow : Window
     private async void Install_Click(object sender, RoutedEventArgs e)
     {
         if (AnyFileOperationBusy || ReleasesList.SelectedItem is not Release release) return;
+        if (release.Asset.Kind == MfgAssetKind.Helper) { await InstallKit(release.Asset);return; }
         if (release.Asset.Kind == MfgAssetKind.Standalone) { await InstallStandaloneAsync(release.Asset); return; }
         if (!HasCurrentExecutable())
         {
@@ -1565,32 +1641,47 @@ public partial class MainWindow : Window
         addonInstallBusy = true; InstallButton.IsEnabled = false;
         try
         {
+            var game=StandaloneGame();var options=Options;var revision=homeAssetSelectionRevision;
+            var targetGeneration=executableSelectionRevision;
+            RenderStandaloneControls();
+            bool Current()=>Dispatcher.Invoke(()=>targetGeneration==executableSelectionRevision&&revision==homeAssetSelectionRevision&&ReleasesList.SelectedItem as Release==release&&
+                Options==options&&homeAssetKind==MfgAssetKind.Addon&&StandaloneGame()==game);
             void CheckAddonCopies()
             {
-                if (StandalonePlan.FoundBeside(targetExe).Any())
+                using(var exeStream=File.OpenRead(targetExe))
+                using(var pe=new System.Reflection.PortableExecutable.PEReader(exeStream))
+                    if(!StandaloneBinary.NativeX64(pe,false))throw new InvalidDataException("ReShade Add-on · x64 EXE");
+                if (StandalonePlan.FoundBeside(targetExe).Any()||File.Exists(Path.Combine(game.RuntimeDirectory,GameKit.Helper,"MFGUnlockHelper64.exe")))
                     throw new InvalidDataException("A Standalone proxy was found. Restore it before installing the Add-on.");
                 if(RuntimeDiagnosticsService.FindAddonCopies(targetRoot, targetExe)
                     .Any(name => !name.Equals(Path.GetFileName(target), StringComparison.OrdinalIgnoreCase)))
                     throw new InvalidDataException("Another MFG Unlock addon file exists beside the selected EXE. Installing here could load two copies.");
             }
-            CheckAddonCopies();
+            var verifiedExe=await Task.Run(()=>{CheckAddonCopies();return SelfUpdatePaths.ReadFile(targetExe);});
+            using var exeLease=verifiedExe;
             using var transfer = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             originalExists = File.Exists(target); originalHash = originalExists ? await StreamlineDigestVerifier.ComputeSha256Async(target) : null;
             SetStatus("Downloading and validating addon…"); Log($"Downloading {release.Tag}…");
             using var releaseClient = new OfficialAddonEvidenceClient(AdaptiveStore);
             var package = await releaseClient.DownloadAddonAsync(release.Asset, transfer.Token);
+            using var retained=new SceneRuntime.ExistingFiles();
+            var extras=options.Scene?await PrepareRuntime(game,await releaseClient.SceneAddon(release.Asset,package.Bytes,transfer.Token),false,options.Dlss,retained,transfer.Token):[];
+            if(!Current())throw new IOException("Adaptive6.Stale");
             if (!File.Exists(targetExe) || !string.Equals(selectedExe, targetExe, StringComparison.OrdinalIgnoreCase) || !IsExeForCurrentGame(targetExe))
                 throw new InvalidOperationException("The game selection changed during download. The active addon was not replaced; select the game and try again.");
             // Install validated bytes through the existing authenticated backup transaction.
             if (IsSelectedGameProcessRunning(targetExe, out var runningMessage)) throw new IOException(runningMessage);
-            if (!ShowThemeConfirmation("Install addon?", $"Install {release.Name} ({release.DisplayTag}) to:\n{target}\n\nExisting bytes will be backed up. File placement does not confirm runtime operation.")) return;
+            if (!await ConfirmBundle(game,release.Asset,[new(Path.GetRelativePath(game.Root,target),package.Bytes,originalExists),..extras],LT("Requires ReShade with full add-on support.")+"\n"+target)) return;
             using var recheck = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             await package.Revalidate(recheck.Token);
             if (IsSelectedGameProcessRunning(targetExe, out _) || selectedExe != targetExe || selectedGameRoot != targetRoot)
                 throw new IOException("Game state changed before installation.");
-            CheckAddonCopies();
-            var transaction = await CreateBackupService(targetRoot).ExecuteAsync(targetRoot,
-                [new BackupTransactionFile(Path.GetRelativePath(targetRoot, target), package.Bytes, originalExists, originalHash)]);
+            await Task.Run(CheckAddonCopies);
+            var transaction = await CreateBackupService(targetRoot).ExecuteGuardedAsync(targetRoot,
+                [..extras,new BackupTransactionFile(Path.GetRelativePath(targetRoot, target), package.Bytes, originalExists, originalHash)],index=>{
+                    if(!Current()||RuntimeTargetPolicy.ProcessIsRunning(targetExe,out _))throw new IOException("Adaptive6.Stale");
+                    CheckAddonCopies();
+                },null,transfer.Token);
             Log("Addon backup/install transaction: " + transaction.TransactionId);
             await RefreshAddonAfterInstallAsync(targetRoot,targetExe);
             SetStatus($"Installed {release.DisplayTag} successfully"); Log($"Installed and validated {release.AssetName} next to the game executable. Original files are protected by a restore transaction.");
@@ -1601,7 +1692,7 @@ public partial class MainWindow : Window
             SetStatus("Installation failed · active addon was left untouched"); Log("Install failed: " + ex.Message);
             ShowThemeDialog("Installation failed", "The addon could not be installed. The active addon was left untouched.\n\n" + ex.Message, isError: true);
         }
-        finally { addonInstallBusy = false; RefreshStandaloneObservation(); }
+        finally { addonInstallBusy = false; RequestAddonInspection(); RefreshStandaloneObservation(); }
     }
 
     private void ShowThemeDialog(string title, string message, bool isError = false)

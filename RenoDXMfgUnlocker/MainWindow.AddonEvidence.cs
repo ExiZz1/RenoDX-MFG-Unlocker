@@ -28,7 +28,7 @@ public partial class MainWindow
         pendingAddonInspection=(root,exe);
         try {
             var evidence=await Task.Run(()=>AddonTargetEvidence.Read(root,exe));
-            if(MatchesAddonInspection(requested,addonInspectionRevision,evidence,selectedGameRoot,selectedExe))
+            if(requested==addonInspectionRevision&&evidence.MatchesTarget(selectedGameRoot,selectedExe))
                 selectedAddonEvidence=evidence;
         } catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException
             or System.ComponentModel.Win32Exception) {
@@ -36,6 +36,7 @@ public partial class MainWindow
         } finally {
             if(requested==addonInspectionRevision) {
                 pendingAddonInspection=null;
+                CompleteRoute();
                 RenderShellGameContextCore(requestInspection:false);
             }
         }

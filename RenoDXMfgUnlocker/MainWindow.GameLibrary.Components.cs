@@ -12,7 +12,7 @@ public partial class MainWindow
         var stored = VisibleLibraryGames().FirstOrDefault(game => SamePath(game.Root, root));
         if (stored is null) return;
         var game = WithCurrentLibraryTarget(stored);
-        var state = GameHealthReport.State(game, DateTimeOffset.UtcNow);
+        var state = LibraryState(game);
         var dialog = CreateInfoDialog("Component status", BuildLibraryComponentStatus(game, state), 640, 660,
             primaryAction: "Open diagnostics", primaryActionEnabled: GameLibrary.ValidExecutable(game.Root, game.Executable));
         if (dialog.ShowDialog() != true) return;
@@ -48,6 +48,10 @@ public partial class MainWindow
         panel.Children.Add(name);
         if (game.Executable is { } exe)
             AddCaption(LT("Selected EXE") + " · " + Path.GetRelativePath(game.Root, exe));
+        if(game.Executable!=null&&diskHosts.TryGetValue(game.Executable,out var installed)){
+            AddCaption(installed.Label);
+            if(installed.Sdk.Length>0)AddCaption(LT("On disk")+" · "+installed.Sdk);
+        }
         if (game.Health is { } checkedReport)
         {
             var time = checkedReport.ScannedUtc.ToLocalTime().ToString("g", LibraryLanguage.Culture);
@@ -70,6 +74,11 @@ public partial class MainWindow
         AddSection("Needs review", groups[LibraryComponentSection.Review].OrderByDescending(row => row.State == "Conflict"), highlight: true);
         AddSection("Files on disk", groups[LibraryComponentSection.Files], highlight: false);
         AddSection("Components not found", groups[LibraryComponentSection.Missing], highlight: false);
+        if(report.Inventory is {} inv){
+            var list=new Expander{Header=LT("Details")+" · DLL",Foreground=name.Foreground,Margin=new Thickness(0,10,0,0)};
+            list.Expanded+=(_,_)=>list.Content??=LibraryText(string.Join("\n",inv.Files.Where(f=>f.Name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase)).Select(f=>f.RelativePath)),12,literal:true);
+            panel.Children.Add(list);
+        }
         return panel;
 
         void AddCaption(string value)

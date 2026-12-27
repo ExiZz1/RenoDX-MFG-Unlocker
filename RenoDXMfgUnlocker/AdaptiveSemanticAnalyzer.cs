@@ -37,8 +37,8 @@ internal static class AdaptiveSemanticAnalyzer
         var watch=Stopwatch.StartNew();var allocated=GC.GetAllocatedBytesForCurrentThread();var budget=sharedIndex?.Budget??new ContractBudget(cancellation);
         var identity="";
         try{
-            long size=0;if(source.Count is <1 or >384)throw new InvalidDataException("SemanticSourceFileLimit");
-            foreach(var item in source){budget.Check();if(item.Value is null||Encoding.UTF8.GetByteCount(item.Value)>512*1024||(size+=Encoding.UTF8.GetByteCount(item.Value))>6*1024*1024)throw new InvalidDataException("SemanticSourceSizeLimit");}
+            long size=0;if(source.Count is <1 or >MfgUpstreamSettingsAnalyzer.MaximumSourceFiles)throw new InvalidDataException("SemanticSourceFileLimit");
+            foreach(var item in source){budget.Check();if(item.Value is null||Encoding.UTF8.GetByteCount(item.Value)>512*1024||(size+=Encoding.UTF8.GetByteCount(item.Value))>MfgUpstreamSettingsAnalyzer.MaximumSourceBytes)throw new InvalidDataException("SemanticSourceSizeLimit");}
             identity=InputIdentity(source);
             if(sharedIndex is not null&&(sharedIndex.Texts.Count!=source.Count||source.Any(p=>!sharedIndex.Texts.TryGetValue(p.Key,out var text)||text!=p.Value)))throw new InvalidDataException("SharedSourceIdentityMismatch");
             var index=sharedIndex??new CppContractIndex(source,budget);var readers=ReadReaders(index);var settings=ReadSettings(index,readers);

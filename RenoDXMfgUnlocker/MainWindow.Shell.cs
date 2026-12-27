@@ -129,15 +129,16 @@ public partial class MainWindow
         var game = GamesCombo.SelectedItem as Game;
         var exe = HasCurrentExecutable() ? selectedExe : null;
         var libraryGame = CurrentLibraryGame();
-        var libraryReport = libraryGame is not null && GameHealthReport.State(libraryGame, DateTimeOffset.UtcNow) == LibraryCheckState.Checked
+        var libraryReport = libraryGame is not null && LibraryState(libraryGame) == LibraryCheckState.Checked
             ? libraryGame.Health : null;
         ShellLaunchGame.IsEnabled = libraryGame is not null && CanShowLibraryLaunch(libraryGame);
         var evidence=selectedAddonEvidence;
-        var known=evidence is not null && evidence.MatchesTarget(selectedGameRoot,exe) && evidence.IsCurrent();
+        var known=evidence is not null && evidence.MatchesTarget(selectedGameRoot,exe);
         if(requestInspection&&!known&&exe is not null)RequestAddonInspection();
         var addonFilePresent = exe is not null && File.Exists(AddonTargetEvidence.AddonPath(exe));
 
         ShellGameName.Text = game?.Name ?? language.Lookup("Not selected");
+        ShellGameName.ToolTip=ShellGameName.Text;
         ShellGameExe.Text = exe is null ? language.Lookup("Not selected") : Path.GetFileName(exe);
         ShellGameExe.ToolTip = exe ?? ShellGameExe.Text;
         ShellGameApi.Text = exe is null ? language.Lookup("Not selected") : ReShadeApi switch
@@ -147,6 +148,7 @@ public partial class MainWindow
             ReShadeGraphicsApi.Vulkan => "Vulkan",
             _ => language.Lookup("Not selected")
         };
+        if(exe!=null&&homeAssetKind==MfgAssetKind.Helper)ShellGameApi.Text=kitInstalledApi??KitApi.SelectedItem as string??language.Lookup("Not selected");
         ShellGameApi.ToolTip = libraryReport is { ReShadeVersion.Length: > 0 } &&
             libraryReport.ReShadeVersion is not ("—" or "Unknown version")
             ? ShellGameApi.Text + " · " + language.Format("Library scan: {0}", "ReShade " + libraryReport.ReShadeVersion)
@@ -156,11 +158,13 @@ public partial class MainWindow
             : !known||string.IsNullOrEmpty(evidence!.Version)
                 ? language.Lookup("File found · version unconfirmed")
                 : language.Format("Last inspected version {0}",evidence.Version);
+        if(architecture=="x86"&&kitStatus.Length>0)ShellGameAddon.Text=kitTransaction!=null?"Helper64 · "+kitStatus:kitStatus;
         if (standaloneHome is { Files.Length: > 0 })
             ShellGameAddon.Text = (addonFilePresent ? ShellGameAddon.Text + " · " : "") +
                 (standaloneHome.Files.Length == 1
                     ? StandaloneLibraryLabel(language, standaloneHome.Files[0].Artifact.Version, Path.GetFileName(standaloneHome.Files[0].Path))
                     : language.Lookup("Several Standalone candidates were found."));
+        ShellGameAddon.ToolTip=ShellGameAddon.Text;
         RenderStandaloneControls();
         var source = language.Format("Catalog revision {0}", (signedSettingsBaseline ?? mfgUnlockSettings.Catalog).Revision);
         if (settingsCatalogError is not null) source += " · " + language.Lookup("Review Sources for details");

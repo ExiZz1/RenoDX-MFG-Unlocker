@@ -73,7 +73,7 @@ public sealed class MfgUnlockSettingsService
     private MfgUnlockSettingDefinition[] adaptive = [];
     internal void SetAdaptive(IEnumerable<MfgUnlockSettingDefinition> observations)
     {
-        adaptive = observations.Where(d => d.CatalogEntry is {File:"MFGAdaUnlock.ini"} e &&
+        adaptive = observations.Where(d => (StandaloneAuthority!=StandaloneEditors.HelperScene||d.CatalogEntry?.Section=="SceneFeed") && d.CatalogEntry is {File:"MFGAdaUnlock.ini"} e &&
             d.AdaptiveIdentity==e.File+"|"+e.Section+"|"+e.Key).ToArray();
     }
     private bool addFrameGenerationOnly;

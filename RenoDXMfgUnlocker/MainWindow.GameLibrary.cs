@@ -25,7 +25,7 @@ public partial class MainWindow
     private bool libraryLaunching;
     private readonly Dictionary<string, ImageSource?> libraryIcons = new(StringComparer.OrdinalIgnoreCase);
     private string? libraryMessage;
-    private static readonly string[] LibraryFilters = ["All games", "Has addon", "Needs attention", "Updates available", "Not checked", "Unavailable", "Favorites only"];
+    private static readonly string[] LibraryFilters = ["All games", "MFG Unlock", "Needs attention", "Updates available", "Not checked", "Unavailable", "Favorites only"];
     private static readonly string[] LibrarySorts = ["Name (A–Z)", "Name (Z–A)", "Most recently checked"];
 
     private void IntegrateDiscoveredGames()
@@ -43,12 +43,12 @@ public partial class MainWindow
         foreach (var entry in gameLibrary.Entries)
         {
             var existing = games.FirstOrDefault(game => SamePath(game.Path, entry.Root));
-            if (entry.Hidden || entry.SteamId is not null && excludedSteamRoots.Contains(entry.Root))
+            if (availability.GetValueOrDefault(entry.Root)!=Availability.Present || entry.Hidden || entry.SteamId is not null && excludedSteamRoots.Contains(entry.Root))
             {
                 if (existing is not null) games.Remove(existing);
             }
             else if (existing is null)
-                games.Add(new Game(entry.Name, entry.Root, "manual"));
+                games.Add(new Game(entry.Name, entry.Root, entry.SteamId??"manual"));
         }
     }
 
@@ -160,6 +160,7 @@ public partial class MainWindow
             if (!GameLibrary.ValidExecutable(root, picker.FileName, verifyPe: true))
                 throw new InvalidDataException("Choose an existing Windows .exe file.");
             var added = existing ?? new LibraryGame(root, Path.GetFileNameWithoutExtension(picker.FileName));
+            availability[root]=Availability.Present;
             var registered = added with { Hidden = false, Executable = picker.FileName, Api = ReShadeGraphicsApi.Unknown,
                 LaunchExecutable = added.SteamId is null ? added.LaunchExecutable ?? picker.FileName : null };
             SaveLibraryEntry(registered);
@@ -280,7 +281,7 @@ public partial class MainWindow
             LoadSettingsCatalog();
             var service = new GameHealthService(mfgUnlockSettings.Catalog, ReadLibraryRecovery);
             var gamesToCheck = one is not null ? [WithCurrentLibraryTarget(one)] :
-                VisibleLibraryGames().Select(WithCurrentLibraryTarget).ToArray();
+                VisibleLibraryGames().Where(g=>availability.GetValueOrDefault(g.Root)==Availability.Present).Select(WithCurrentLibraryTarget).ToArray();
             var latest = DateTimeOffset.UtcNow - latestLibraryAddonUtc < TimeSpan.FromHours(24) ? latestLibraryAddon : null;
             var count = 0;
             void Progress() => libraryProgress!.Text = LocalizedPresentation.Language.Format("Checked {0} of {1} games", count, gamesToCheck.Length);

@@ -43,7 +43,8 @@ internal static class MfgUpstreamSettingsAnalyzer
     private sealed record Token(string Text,int Line);
     private sealed record ArrayDeclaration(string Kind,string Name,Token[] Body,int Start,int End,bool Scalar);
     private static readonly Regex Identifier=new(@"\A[A-Za-z][A-Za-z0-9_]*\z",RegexOptions.CultureInvariant,TimeSpan.FromMilliseconds(100));
-    internal const int MaximumSourceFiles = 384;
+    internal const int MaximumSourceFiles = 768;
+    internal const int MaximumSourceBytes = 16*1024*1024;
     // Existing complete v1 approvals remain valid; partial per-entry review requires new consent.
     internal const int LocalizedApprovalContract = 2;
     internal static void ValidateSnapshot(UpstreamSourceSnapshot s)
@@ -52,7 +53,7 @@ internal static class MfgUpstreamSettingsAnalyzer
             ||!MfgSettingsCapabilityCatalog.TryStableVersion(s.Tag,out _)||s.Files is null||s.Files.Count is <1 or >MaximumSourceFiles||s.ApprovalContract is <0 or >LocalizedApprovalContract||s.ReviewHistory is {Length:>512})throw new InvalidDataException("Invalid upstream source snapshot.");
         long total=0;
         foreach(var (path,text) in s.Files){
-            if(!SafeSourcePath(path)||text is null||Encoding.UTF8.GetByteCount(text)>512*1024||(total+=Encoding.UTF8.GetByteCount(text))>6*1024*1024)
+            if(!SafeSourcePath(path)||text is null||Encoding.UTF8.GetByteCount(text)>512*1024||(total+=Encoding.UTF8.GetByteCount(text))>MfgUpstreamSettingsAnalyzer.MaximumSourceBytes)
                 throw new InvalidDataException("Upstream source limits exceeded.");
         }
     }

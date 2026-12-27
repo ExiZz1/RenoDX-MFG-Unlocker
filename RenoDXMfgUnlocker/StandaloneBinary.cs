@@ -21,12 +21,58 @@ internal static class StandaloneBinary
         {
             string? version;
             using (var pe = new PEReader(stream, PEStreamOptions.LeaveOpen))
-                version = NativeX64(pe, dll: true) ? ExportedVersion(pe) : null;
+                version = NativeX64(pe, dll: true) && ExportedVersion(pe) is {} core ? EmbeddedVersion(pe) ?? core : null;
             if (version is null) return null;
             stream.Position = 0;
             return new(Convert.ToHexString(SHA256.HashData(stream)), stream.Length, version, "Amd64", "NotChecked");
         }
         catch (Exception ex) when (ex is BadImageFormatException or ArgumentOutOfRangeException or OverflowException or InvalidDataException) { return null; }
+    }
+
+    // The exported host version may lag behind the packaged addon. Read the actual
+    // MFGUNLOCK_ADDON resource, then RT_VERSION inside that PE, without loading either.
+    private static byte[]? Resource(PEReader pe, string? type, int number)
+    {
+        if(pe.PEHeaders.PEHeader?.ResourceTableDirectory is not {Size:>16} d)return null;
+        var section=pe.GetSectionData(d.RelativeVirtualAddress);
+        int offset=0;
+        for(int level=0;level<3;level++){
+            var reader=section.GetReader(offset,section.Length-offset);
+            reader.Offset=12;
+            int count=reader.ReadUInt16()+reader.ReadUInt16();
+            if(count is <1 or >4096)return null;
+            int? next=null;
+            for(int i=0;i<count;i++){
+                int name=reader.ReadInt32(), target=reader.ReadInt32();
+                if(level==0 && type!=null){
+                    if(name>=0)continue;
+                    var start=name&int.MaxValue;
+                    var text=section.GetReader(start,section.Length-start);
+                    if(text.ReadUInt16()!=type.Length || text.ReadUTF16(type.Length*2)!=type)continue;
+                }else if(level==0 && name!=number || level==1 && type!=null && name!=number)continue;
+                if(next!=null || (target<0)!=(level<2))throw new InvalidDataException("Ambiguous resource");
+                next=target&int.MaxValue;
+            }
+            if(next==null)return null;
+            offset=next.Value;
+        }
+        var data=section.GetReader(offset,16);
+        int rva=data.ReadInt32(), size=data.ReadInt32();
+        if(size<1||size>(type==null?65536:64*1024*1024))throw new InvalidDataException();
+        return pe.GetSectionData(rva).GetReader(0,size).ReadBytes(size);
+    }
+    private static string? EmbeddedVersion(PEReader pe)
+    {
+        if(Resource(pe,"MFGUNLOCK_ADDON",4201) is not {} bytes)return null;
+        using var inner=new PEReader(new MemoryStream(bytes,false));
+        return ReadAddonVersion(inner);
+    }
+    internal static string ReadAddonVersion(PEReader inner)
+    {
+        if(!NativeX64(inner,true)||Resource(inner,null,16) is not {Length:>=92} data ||
+            Encoding.Unicode.GetString(data,6,30)!="VS_VERSION_INFO" || BitConverter.ToUInt32(data,40)!=0xFEEF04BD ||
+            BitConverter.ToUInt16(data,52)!=0)throw new InvalidDataException("Unknown embedded Add-on");
+        return FormattableString.Invariant($"{BitConverter.ToUInt16(data,50)}.{BitConverter.ToUInt16(data,48)}.{BitConverter.ToUInt16(data,54)}");
     }
 
     internal static bool NativeX64(PEReader pe, bool dll) => pe.PEHeaders.PEHeader?.Magic == PEMagic.PE32Plus &&

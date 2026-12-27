@@ -143,7 +143,7 @@ public sealed class IntelRuntimeService
         EvidencePolicy.SafePath(addon);
         if (StandalonePlan.FoundBeside(game.RuntimeExecutable).Any())
         {
-            if (integration!=IntelIntegration.D3D12) throw new InvalidDataException(StandaloneSettingsContract.Api);
+            if (integration!=IntelIntegration.D3D12 || game.SelectedApi!=ReShadeGraphicsApi.Direct3D12) throw new InvalidDataException(StandaloneSettingsContract.Api);
             var file=StandaloneSettingsContract.Observe(game);
             if (evidence is null) throw new InvalidDataException(StandaloneSettingsContract.Provenance);
             var snapshot=StandaloneSettingsContract.Bind(evidence,file);

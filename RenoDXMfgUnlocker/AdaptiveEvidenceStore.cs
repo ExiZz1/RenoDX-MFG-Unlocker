@@ -20,7 +20,7 @@ internal sealed partial class AdaptiveEvidenceStore(string root)
         EvidencePolicy.SafePath(Root); Directory.CreateDirectory(Root);
         return new FileStream(PathFor("", "store.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
     }
-    private static byte[] ReadProtected(string path, int limit = 12 * 1024 * 1024)
+    private static byte[] ReadProtected(string path, int limit = 32 * 1024 * 1024)
     {
         EvidencePolicy.SafePath(path);
         var bytes = MfgSettingsCatalogStore.ReadBounded(path, limit);

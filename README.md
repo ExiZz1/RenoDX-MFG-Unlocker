@@ -1,18 +1,20 @@
-# RenoDX MFG Unlocker v1.7.1 Stable
+# RenoDX MFG Unlocker v1.8.0 Stable
 
-RenoDX MFG Unlocker is a Windows x64 desktop utility by **ExiZz** for installing and managing the official MFG Unlock ReShade Add-on and Standalone releases, editing supported settings, and checking the components associated with a game.
+RenoDX MFG Unlocker is a Windows x64 desktop utility by **ExiZz** for installing and managing the official MFG Unlock ReShade Add-on, Standalone and x86 Helper64 releases, editing supported settings, and checking the components associated with a game.
 
 [Download the latest stable release](https://github.com/ExiZz1/RenoDX-MFG-Unlocker/releases/latest) · [What's new](CHANGELOG.md) · [Build instructions](BUILDING.md)
 
-Windows x64, self-contained. Choose the actual game EXE and D3D12, then analyze the installed release under MFG Settings → Sources. Review the target INI and close the game before Save. Restart the game to check the effect.
+Windows x64, self-contained. Choose the actual game EXE and graphics API. Use ReShade Add-on with full add-on support or Standalone with a free proxy slot. For supported x86 DX9 and DX11 games without anti-cheat, choose Helper64 with DXVK. The x86 DX11 and Vulkan runtime paths still await in-game verification.
 
-On verified MFG Unlock 1.13.0, the manager recognizes 54 Add-on definitions and 27 Standalone editors. Availability depends on the selected host and configuration. Automatic labels may appear in English. Both hosts can share MFGAdaUnlock.ini. Restore requires the saved file to remain unchanged.
+On Home, review the selected components, file destinations and backups before confirmation. Close the game before changing files. Reopen it to check the effect. Scene Feed can add frame generation in supported games without native FG. Experimental DLSS/DLAA can be unavailable even when FG works, as observed with no_depth in The Witcher DX9. If antivirus protection blocks a file, stop and check Protection history.
+
+MFG Settings checks each supported host and target INI. Restore uses the original bytes for unchanged files and can offer selective recovery when unrelated settings have changed. A subsequent edit to the same setting blocks automatic replacement.
 
 Frame Warp tuning does not enable Frame Warp. Enabled, RuntimePath and TraceCsv remain read-only in that section. The optional NVIDIA runtime is not bundled or installed. An observed module does not establish active frame generation.
 
 ## Game Library
 
-Discover Steam games or add games manually. Choose the component EXE and graphics API for each game, browse cards or a list, and pin favorites to the top with a star. Back and Forward move between pages and restore relevant context. Open **Component status** from a game’s menu for a compact report with the checked EXE, scan time, known versions and separate groups for findings and issues.
+Steam discovery refreshes in the background. Use the Unavailable filter for missing games. You can also add games manually. Choose the component EXE and graphics API for each game, browse cards or a list, and pin favorites to the top with a star. Back and Forward move between pages and restore relevant context. Open **Component status** from a game’s menu for a compact report with the checked EXE, scan time, known versions and separate groups for findings and issues.
 
 ## MFG Unlock, settings and runtime components
 
@@ -24,7 +26,7 @@ Discover Steam games or add games manually. Choose the component EXE and graphic
 
 ## Requirements and installation
 
-You need Windows x64. The ZIP includes the .NET Desktop Runtime. Each game still needs its own supported GPU, drivers, graphics API, compatible addon and any required runtime components.
+You need Windows x64. The ZIP includes the .NET Desktop Runtime. Each game still needs its own supported GPU, drivers, graphics API, compatible distribution and any required runtime components.
 
 1. Download the Windows x64 ZIP from [GitHub Releases](https://github.com/ExiZz1/RenoDX-MFG-Unlocker/releases).
 2. Extract the complete archive to a writable application folder outside your games and run `RenoDX MFG Unlocker.exe`.

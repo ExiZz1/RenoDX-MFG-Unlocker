@@ -18,7 +18,7 @@ internal sealed class ContractBudget
     internal ContractBudget(CancellationToken cancellation,int milliseconds=20000){this.cancellation=cancellation;this.milliseconds=milliseconds;}
     // Shared sessions serialize operations; each gets its own cooperative budget, not a hard timeout.
     internal void BeginOperation(CancellationToken token){cancellation=token;tokens=checks=0;initialHeap=GC.GetTotalMemory(false);watch.Restart();token.ThrowIfCancellationRequested();}
-    internal void Check(int add=0){tokens+=add;cancellation.ThrowIfCancellationRequested();if(tokens>1000000)throw new InvalidDataException("SemanticTokenBudgetExceeded:"+tokens);if(watch.ElapsedMilliseconds>milliseconds)throw new InvalidDataException("SemanticTimeBudgetExceeded");
+    internal void Check(int add=0){tokens+=add;cancellation.ThrowIfCancellationRequested();if(tokens>2500000)throw new InvalidDataException("SemanticTokenBudgetExceeded:"+tokens);if(watch.ElapsedMilliseconds>milliseconds)throw new InvalidDataException("SemanticTimeBudgetExceeded");
         if((++checks&1023)==0&&GC.GetTotalMemory(false)-initialHeap>512L*1024*1024)throw new InvalidDataException("SemanticManagedHeapBudgetExceeded");}
 }
 internal sealed record CppToken(string Text,string? Literal,ContractSpan Source,string[] Conditions)
@@ -53,11 +53,11 @@ internal sealed class CppContractIndex
     internal CppContractIndex(IReadOnlyDictionary<string,string> files,ContractBudget budget)
     {
         Budget=budget;long total=0;
-        if(files.Count is <1 or >384)throw new InvalidDataException("SemanticSourceFileLimit");
+        if(files.Count is <1 or >MfgUpstreamSettingsAnalyzer.MaximumSourceFiles)throw new InvalidDataException("SemanticSourceFileLimit");
         foreach(var (path,text) in files.OrderBy(x=>x.Key,StringComparer.Ordinal)){
             if(Path.IsPathRooted(path)||path.Contains('\\')||path.Split('/').Any(p=>p is ".." or "." or "")||text is null)
                 throw new InvalidDataException("UnsafeSemanticSourcePath");
-            var bytes=Encoding.UTF8.GetByteCount(text);if(bytes>512*1024||(total+=bytes)>6*1024*1024)throw new InvalidDataException("SemanticSourceSizeLimit");
+            var bytes=Encoding.UTF8.GetByteCount(text);if(bytes>512*1024||(total+=bytes)>MfgUpstreamSettingsAnalyzer.MaximumSourceBytes)throw new InvalidDataException("SemanticSourceSizeLimit");
             Texts[path]=text;if(path.EndsWith(".json",StringComparison.OrdinalIgnoreCase))continue;
             var tokens=Lex(path,text);Documents[path]=tokens;var projection=StructuralProjection(tokens);ValidateBalance(projection);Index(projection,"",0);Budget.Check();
         }
@@ -192,7 +192,7 @@ internal sealed class CppContractIndex
             else if(FunctionHeader(header,out var name)){
                 Blocks.Add(new("function",name,scope,header,body,t[i].Source,t[i].Conditions,t[end].Source));
             }else if(header.Length>0){ReadAggregate(header,body,scope,t[i]);}
-            if(Blocks.Count+Aggregates.Count>10000)throw new InvalidDataException("SemanticDeclarationLimit");
+            if(Blocks.Count+Aggregates.Count>24000)throw new InvalidDataException("SemanticDeclarationLimit");
             i=end;start=i+1;if(start<t.Length&&t[start].Text==";"){i=start;start++;}
         }
     }

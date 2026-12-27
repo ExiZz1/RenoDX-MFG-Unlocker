@@ -31,7 +31,7 @@ internal static class AdaptivePhase61Checks
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token){token.ThrowIfCancellationRequested();var url=request.RequestUri!.AbsoluteUri;
             var file=url.Contains("/releases/tags/",StringComparison.Ordinal)?"release-before.json":url.Contains("/releases/download/",StringComparison.Ordinal)?"renodx-mfgunlock.addon64":url.Contains("/commits/",StringComparison.Ordinal)?"commit-before.json":url.Contains("/git/trees/",StringComparison.Ordinal)?"tree.json":url.StartsWith("https://codeload.github.com/",StringComparison.Ordinal)?"official-source-9562305389069658c1dc41db7f37a7690b8f09a2.zip":throw new Exception("Unexpected URL");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(File.ReadAllBytes(Path.Combine(Data,file))),RequestMessage=request});}
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(File.ReadAllBytes(Path.Combine(file.EndsWith(".zip") && Environment.GetEnvironmentVariable("RENODX_180") is {} archives ? archives : Data,file))),RequestMessage=request});}
     }
     private static EvidenceSnapshot? bound;
     private static EvidenceSnapshot Bound(){if(bound is not null)return bound;if(!File.Exists(Path.Combine(Data,"release-before.json")))throw new SkipCheckException("Cached official112 inputs are not available; no substitute provenance fixture");using var t=new Temp();using var http=new HttpClient(new Handler());using var client=new OfficialAddonEvidenceClient(new AdaptiveEvidenceStore(t.Root),http);

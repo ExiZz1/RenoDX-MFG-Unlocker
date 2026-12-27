@@ -1,3 +1,17 @@
+# RenoDX MFG Unlocker v1.8.0 Stable by ExiZz
+
+Windows x64, self-contained. This independent manager installs and configures official [MFG Unlock](https://github.com/mavismmg/MFGAdaUnlock-RenoDx) builds by Mateus Jorge (mavismmg) and contributors.
+
+## What's new
+
+- Choose ReShade Add-on, Standalone or the x86 Helper64 kit on Home. The manager reads the game EXE architecture and shows available packages for the selected method.
+- Install official MFG Unlock 2.x binaries even when optional source analysis is unavailable. Settings still require separate evidence.
+- Review DXVK and selected Scene Feed, Streamline and experimental DLSS/DLAA files together before confirming a transaction. The x86 route is for DX9 or DX11 games without anti-cheat.
+- Adaptive Core recognizes the newer source layout. Supported settings can be backed up and restored selectively while preserving unrelated edits. Conflicts on the same key require review.
+- The library refreshes automatically, hides unavailable games and shows version changes. Offline package information is labeled as last known.
+- Helper64 can be reinstalled after Restore with recognized settings, inactive session markers and rotated logs intact. Unknown files and active sessions still block installation.
+- Installation previews keep both action buttons visible while you scroll through full paths and SHA-256 details.
+
 # RenoDX MFG Unlocker v1.7.1 Stable
 
 - Restored the ten Standalone editors on MFG Unlock 1.13.0, including FidelityFX and the paired generation method.

@@ -24,6 +24,16 @@ public partial class MainWindow
             if (!Current()) return;
             if (preview is null)
             {
+                var bundle=await Task.Run(()=>service.ListTransactions(root).FirstOrDefault(t=>
+                    t.ManifestVerified&&t.Status=="Completed"&&t.Files.Count>1&&t.Files.Any(f=>
+                        SamePath(Path.Combine(root,f.RelativeTargetPath),AddonTargetEvidence.AddonPath(exe)))&&
+                    service.ReadRecoveryTarget(root,t.TransactionId)?.RelativeExecutable==Path.GetRelativePath(root,exe).Replace('\\','/')));
+                if(!Current())return;
+                if(bundle!=null){
+                    addonInstallBusy=false;
+                    OpenRecoveryPage(focusTransaction:bundle.TransactionId);
+                    return;
+                }
                 if (ShowThemeConfirmation(l.Lookup("Remove Add-on"),
                     l.Lookup("Safe Add-on removal was not verified. Open the game folder?")) && Current()) OpenFolder_Click(sender, e);
                 return;
@@ -38,6 +48,6 @@ public partial class MainWindow
         {
             ShowThemeDialog(l.Lookup("Remove Add-on"), l.Lookup(ex.Message), isError: true);
         }
-        finally { addonInstallBusy = false; RefreshStandaloneObservation(); }
+        finally { addonInstallBusy = false; RequestAddonInspection(); RefreshStandaloneObservation(); }
     }
 }

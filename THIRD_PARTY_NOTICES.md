@@ -8,13 +8,17 @@ Original MFG Unlock author: Mateus Jorge / mavismmg and contributors. RenoDX MFG
 - Source repository: https://github.com/mavismmg/MFGAdaUnlock-RenoDx
 - Repository license file: https://github.com/mavismmg/MFGAdaUnlock-RenoDx/blob/main/LICENSE
 
-The upstream project uses the MIT license. This utility retrieves the selected published addon asset at runtime. This source package includes the reviewed advanced_settings.hpp as non-executable parser-contract data and attributed historical source fixtures for nonvisual tests. Their [full MIT notice](LICENSES/MFGUnlock-Metadata-MIT.txt) continues to apply. The About page credits the original project and contributors and identifies RenoDX MFG Unlocker as an independent utility.
+The upstream project uses the MIT license. This utility retrieves the selected official release asset at runtime. This source package includes the reviewed advanced_settings.hpp as non-executable parser-contract data and attributed historical source fixtures for nonvisual tests. Their [full MIT notice](LICENSES/MFGUnlock-Metadata-MIT.txt) continues to apply. The About page credits the original project and contributors and identifies RenoDX MFG Unlocker as an independent utility.
 
 ## Application developer
 
 RenoDX MFG Unlocker utility developer: ExiZz. Developer profile: https://github.com/ExiZz1
 
 The app developer is not presented as the original addon author.
+
+## Helper64 and DXVK
+
+The official x86 kit and [DXVK](https://github.com/doitsujin/dxvk) are obtained separately. This distribution contains no MFG Unlock, DXVK, NVIDIA or Intel runtime binaries. Their respective licenses apply.
 
 ## Framework and components
 

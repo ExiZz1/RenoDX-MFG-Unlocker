@@ -69,7 +69,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
             if(analyzedSource is not {CanApplyCachedApproval:true})throw new InvalidDataException("Adaptive6.SourceApprovalMissing");
             return (baseline.WithUpstream(analyzedSource),id);}
     }
-    private string Authority(ImmutableArray<SettingsPlanEdit> edits,AddonTargetEvidence addon,CancellationToken token)
+    private string Authority(GameContext game,ImmutableArray<SettingsPlanEdit> edits,AddonTargetEvidence addon,CancellationToken token)
     {
         MfgUnlockSettingDefinition[]? extras=null;
         var baseline=Baseline();var identities=new List<string>{baseline.Identity};
@@ -100,6 +100,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
                     var kind = addon.StandalonePath is null ? MfgAssetKind.Addon : MfgAssetKind.Standalone;
                     var bound = evidence.ApplicationBinding(addon.Version,addon.Hash,kind).Match
                         ?? throw new InvalidDataException("Adaptive6.SourceMismatch");
+                    if(!StandalonePlan.Supports(game.SelectedApi,bound))throw new InvalidDataException("Adaptive6.ReadOnly");
                     extras=AdaptiveHostSettings.Additional(bound,catalogs.HostCatalog);
                     identities.Add(EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(bound.Binding)));
                     }
@@ -133,7 +134,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
 
     private AddonTargetEvidence SettingsHost(GameContext game, ImmutableArray<SettingsPlanEdit> edits)
     {
-        if (game.SelectedApi!=ReShadeGraphicsApi.Direct3D12 && edits.Any(e=>e.Snapshot.Settings.Any(s=>s.Definition.AdaptiveIdentity!=null && e.Changes.ContainsKey(s.Definition.EditId)))) throw new InvalidDataException("Adaptive6.ReadOnly");
+        
         if (!edits.Any(e => e.Writer.IsStandaloneWriter))
         {
             if (StandalonePlan.FoundBeside(game.RuntimeExecutable).Any()) throw new InvalidDataException(StandaloneSettingsContract.Ambiguous);
@@ -144,9 +145,10 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
             throw new InvalidDataException("Adaptive6.ReadOnly");
         var file = StandaloneSettingsContract.Observe(game);
         var verified=StandaloneSettingsContract.Bind(evidence,file);
-        var contracts=StandaloneSettingsContract.Review(verified);
+        if (!StandalonePlan.Supports(game.SelectedApi,verified)) throw new InvalidDataException(StandaloneSettingsContract.Api);
+        var contracts=KitScope.Editors(game,verified,StandaloneSettingsContract.Review(verified));
         string? catalogId=null;
-        if(contracts!=StandaloneEditors.All)
+        if(game.HelperScope is null && contracts!=StandaloneEditors.All)
         {
             var fallback=catalogs.HostCatalog.Applicable(verified);
             if((fallback.Groups & ~contracts)!=0) catalogId=fallback.Identity;
@@ -167,7 +169,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
             using var linked=CancellationTokenSource.CreateLinkedTokenSource(token,ticket.Token);var ct=linked.Token;Require(ticket);
             if(edits.Length is <1 or >2||edits.Any(e=>e.Changes.Count is <1 or >256))throw new InvalidDataException("Adaptive6.ReadOnly");
             constraint?.Validate(ticket,edits);
-            var addon=SettingsHost(ticket.Game,edits);var authority=Authority(edits,addon,ct);
+            var addon=SettingsHost(ticket.Game,edits);var authority=Authority(ticket.Game,edits,addon,ct);
             foreach(var edit in edits){var actual=edit.Writer.Load(edit.Snapshot.ConfigPath,ticket.Game.Root,addon.Version);
                 if(actual.ContentSha256!=edit.Snapshot.ContentSha256||actual.IsSupportedAddonVersion!=edit.Snapshot.IsSupportedAddonVersion||JsonSerializer.Serialize(actual.Settings)!=JsonSerializer.Serialize(edit.Snapshot.Settings))throw new InvalidDataException("Adaptive6.AuthorityChanged");}
             var inventory=UnifiedGameInventory.Capture(ticket.Game,edits.Select(e=>e.Snapshot.ConfigPath).Append(addon.StandalonePath ?? AddonTargetEvidence.AddonPath(ticket.Game.RuntimeExecutable)),ct);
@@ -191,7 +193,7 @@ internal sealed class PrelaunchApplicationWorkflow(MfgSettingsCatalogStore catal
             long budget=512L*1024*1024;var exe=PlanFileStamp.Capture(ticket.Game.RuntimeExecutable,ref budget,ticket.Token);
             if(prepared.Plans.Any(p=>p.WatchedFiles.Single(f=>f.Path.Equals(ticket.Game.RuntimeExecutable,StringComparison.OrdinalIgnoreCase))!=exe))throw new IOException("Adaptive6.Stale");
             var addon=SettingsHost(ticket.Game,prepared.Edits);
-            if(Authority(prepared.Edits,addon,ticket.Token)!=prepared.AuthorityIdentity)throw new IOException("Adaptive6.AuthorityChanged");
+            if(Authority(ticket.Game,prepared.Edits,addon,ticket.Token)!=prepared.AuthorityIdentity)throw new IOException("Adaptive6.AuthorityChanged");
             if(prepared.Plans.Any(p=>p.Addon is null||!p.Addon.Sha256.Equals(addon.Hash,StringComparison.OrdinalIgnoreCase)))throw new IOException("Adaptive6.Stale");}
         var files=await Task.Run(()=>{
             Guard();var fresh=AdaptiveInstallationPlanner.InventoryIdentity(UnifiedGameInventory.Capture(ticket.Game,prepared.Plans[0].Copies.Select(c=>c.Observation.Path),ticket.Token).Files.Select(f=>new PlanCopy(f,PlanOwnership.Unknown,"NoOwnershipProof")));

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace RenoDXMfgUnlocker;
 
-internal enum MfgAssetKind { Addon, Standalone }
+internal enum MfgAssetKind { Addon, Standalone, Helper }
 
 internal sealed class MfgReleaseViewState(MfgAssetKind kind)
 {
@@ -15,9 +15,10 @@ internal sealed class MfgReleaseViewState(MfgAssetKind kind)
 internal sealed record MfgReleaseAsset(MfgAssetKind Kind, string Tag, string Name, long ReleaseId, long AssetId,
     string Url, long Size, string Digest, bool Prerelease, string Updated = "")
 {
+    internal const string KitName = "mfgunlock-32bit.zip";
     internal const string AddonName = "renodx-mfgunlock.addon64";
     internal const string StandaloneName = "mfgunlock-standalone.dll";
-    internal static MfgAssetKind KindOf(string name) => name == StandaloneName ? MfgAssetKind.Standalone : MfgAssetKind.Addon;
+    internal static MfgAssetKind KindOf(string name) => name == KitName ? MfgAssetKind.Helper : name == StandaloneName ? MfgAssetKind.Standalone : MfgAssetKind.Addon;
 
     internal static IEnumerable<MfgReleaseAsset> Classify(JsonElement release)
     {
@@ -27,7 +28,7 @@ internal sealed record MfgReleaseAsset(MfgAssetKind Kind, string Tag, string Nam
             !EvidencePolicy.ReleasePage(release.GetProperty("html_url").GetString(), tag)) yield break;
         var prerelease = release.GetProperty("prerelease").GetBoolean();
         var assets = release.GetProperty("assets").EnumerateArray().ToArray();
-        foreach (var name in new[] { AddonName, StandaloneName })
+        foreach (var name in new[] { AddonName, StandaloneName, KitName })
         {
             var matches = assets.Where(a => string.Equals(a.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase)).ToArray();
             if (matches.Length != 1) continue;

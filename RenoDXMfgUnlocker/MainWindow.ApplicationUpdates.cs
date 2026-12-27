@@ -19,8 +19,9 @@ public partial class MainWindow
         Closed+=(_,_)=>LocalizedPresentation.Language.Changed-=language;RenderApplicationUpdateIndicator();
         var button=new Button{Content="Check for Updates",HorizontalAlignment=HorizontalAlignment.Left,Padding=new Thickness(12,8,12,8),Margin=new Thickness(0,0,0,10)};
         button.Click += (_, _) => OpenApplicationUpdates();
-        // Keep the feature-card grid intact (the update control lives directly above it).
-        if(AboutFeaturesPanel.Parent is Panel parent)parent.Children.Insert(parent.Children.IndexOf(AboutFeaturesPanel),button);
+        button.Margin=new Thickness(0,2,0,2);
+        button.HorizontalAlignment=HorizontalAlignment.Stretch;
+        AboutActions.Children.Add(button);
         Closed += (_, _) => applicationUpdateView?.Dispose();
     }
     private void ApplicationUpdateBadge_Click(object sender,RoutedEventArgs e)=>OpenApplicationUpdates();

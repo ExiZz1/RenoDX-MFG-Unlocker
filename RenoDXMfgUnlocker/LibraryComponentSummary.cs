@@ -15,6 +15,12 @@ internal sealed record LibraryComponentRow(string Name, string State, string Ver
 
 internal static class LibraryComponentSummary
 {
+    internal static bool Relevant(string name){
+        var n=name.ToLowerInvariant();
+        return StandalonePlan.HostSlots.Contains(n)||n.StartsWith("sl.")||n.StartsWith("nvngx_")||n.StartsWith("libxess")||
+            n.StartsWith("libxell")||n.StartsWith("libxefg")||n.Contains("mfgunlock")||n.Contains("reshade")||
+            n.Contains("latewarp")||n.Contains("framewarp")||n is "d3d9.dll" or "d3d11.dll" or "vulkan-1.dll" or "nvapi64.dll" or "dxvk.dll";
+    }
     internal static LibraryComponentRow[] Describe(GameHealthReport report)
     {
         var rows = new List<LibraryComponentRow>();
@@ -38,7 +44,7 @@ internal static class LibraryComponentSummary
 
         if (report.Inventory is { } inventory)
         {
-            foreach (var file in inventory.Files.Where(f => f.ObservationStatus == "Observed" &&
+            foreach (var file in inventory.Files.Where(f => Relevant(f.Name) && f.ObservationStatus == "Observed" &&
                          (f.Role & (ObservedFileRole.RuntimeCandidate | ObservedFileRole.HostedCandidate)) != 0 &&
                          (f.Role & (ObservedFileRole.BackupCandidate | ObservedFileRole.ConfirmedBackup)) == 0).Take(24))
             {
@@ -61,7 +67,7 @@ internal static class LibraryComponentSummary
                 var parts = finding.Detail.Split(" · ", 2);
                 rows.Add(new(parts[0], "Differs from the reference", Version(parts.Length == 2 ? parts[1] : null)));
             }
-            else if (finding.State is HealthState.Verified or HealthState.Detected && finding.Message.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
+            else if (finding.State is HealthState.Verified or HealthState.Detected && Relevant(finding.Message) && finding.Message.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
                      !rows.Any(r => r.Name.Equals(finding.Message, StringComparison.OrdinalIgnoreCase)))
                 rows.Add(new(finding.Message, finding.State == HealthState.Verified ? "Matches a verified package" : "Found", Version(finding.Detail)));
         }

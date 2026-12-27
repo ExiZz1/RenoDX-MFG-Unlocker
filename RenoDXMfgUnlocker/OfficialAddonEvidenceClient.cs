@@ -25,7 +25,7 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
             if (uri.Scheme != "https" || !uri.IsDefaultPort || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0
                 || !(url.StartsWith(Api, StringComparison.Ordinal)
                     || url.StartsWith("https://codeload.github.com/" + EvidencePolicy.Repository + "/zip/", StringComparison.Ordinal)
-                    || asset && (uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/" + EvidencePolicy.Repository + "/releases/download/", StringComparison.Ordinal)
+                    || asset && (url == GameKit.DxvkUrl || uri.Host == "github.com" && uri.AbsolutePath.StartsWith("/" + EvidencePolicy.Repository + "/releases/download/", StringComparison.Ordinal)
                         || uri.Host is "release-assets.githubusercontent.com" or "objects.githubusercontent.com")))
                 throw new InvalidDataException("Unofficial evidence endpoint.");
             using var request = new HttpRequestMessage(HttpMethod.Get, uri); request.Headers.UserAgent.ParseAdd("RenoDX-MFG-Unlocker-Adaptive/1.6.0");
@@ -74,7 +74,55 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
         if (!EvidencePolicy.Hash(c, 40) || !EvidencePolicy.Hash(t, 40)) throw new InvalidDataException("Unknown Git identity.");
         return (c, t);
     }
+    internal sealed record InstallAsset(byte[] Bytes,ReleaseBinding Binding,EvidenceSnapshot? Snapshot,string Identity,ReShadeGraphicsApi ConfirmedFront=ReShadeGraphicsApi.Unknown);
     internal async Task<(byte[] Bytes, EvidenceSnapshot Snapshot, string Identity)> DownloadStandaloneAsync(MfgReleaseAsset selected, CancellationToken token)
+    {
+        var result=await PrepareStandaloneAsync(selected,false,token);
+        return (result.Bytes,result.Snapshot??throw new InvalidDataException(),result.Identity);
+    }
+    internal async Task<InstallAsset> PrepareStandaloneAsync(MfgReleaseAsset selected,bool permitBinaryOnly,CancellationToken token, ReShadeGraphicsApi requested=ReShadeGraphicsApi.Unknown)
+    {
+        var result=await FetchBinary(selected,token);
+        var (metadata,bytes,artifact)=result;
+        var prior=store.Find(artifact.Version,MfgAssetKind.Standalone);
+        var git=await Resolve(selected.Tag,token).ConfigureAwait(false);
+        var binding=new ReleaseBinding(EvidencePolicy.Repository,artifact.Version,selected.Tag,metadata.ReleaseId,metadata.AssetId,
+            metadata.Name,metadata.Url,artifact,git.Commit,git.Tree,ProvenanceState.OfficialReleaseBound,BuildEvidenceState.Unknown,DateTimeOffset.UtcNow);
+        if(prior.Status=="CorruptCache"||prior.Snapshot is {} old&&!AdaptiveEvidenceStore.SameReleaseIdentity(old.Binding,binding))
+            throw new InvalidDataException("Release identity changed");
+        try{
+            var bound=await BindCore(null,artifact,selected.Tag,selected.Name,false,token,metadata,bytes).ConfigureAwait(false);
+            if(bound.Snapshot is {} snap && bound.HistoricalIdentity is {} id && AdaptiveEvidenceStore.SameReleaseIdentity(snap.Binding,binding) &&
+                (!bound.Offline||bound.Status=="CachedOfflineObservation"))
+                return new(bytes,binding,snap,id);
+            if(!permitBinaryOnly||bound.Status is not ("UnknownNetworkFailure" or "UnknownNetworkTimeout" or "UnknownMissingAsset"))throw new InvalidDataException(bound.Status);
+        }catch(SourceCapacityException)when(permitBinaryOnly){}
+        // A missing full analysis archive cannot veto an independently confirmed
+        // distribution. Only query the two API-specific blobs at the resolved commit.
+        var front=ReShadeGraphicsApi.Unknown;
+        if(requested is ReShadeGraphicsApi.Direct3D11 or ReShadeGraphicsApi.Vulkan){
+            var files=new Dictionary<string,string>(StringComparer.Ordinal);
+            foreach(var name in new[]{"feed_host.cpp",requested==ReShadeGraphicsApi.Direct3D11?"vendor/scene_feed/live.cpp":"feed_vulkan.cpp"}){
+                var path=StandaloneSettingsContract.Prefix+"scene_feed/"+name;
+                using var doc=JsonDocument.Parse(await Read(Api+"contents/"+path+"?ref="+git.Commit,1500000,token).ConfigureAwait(false));
+                var entry=doc.RootElement;
+                if(entry.GetProperty("type").GetString()!="file"||entry.GetProperty("path").GetString()!=path||
+                    entry.GetProperty("encoding").GetString()!="base64")throw new InvalidDataException("Invalid API source");
+                var body=Convert.FromBase64String(entry.GetProperty("content").GetString()!);
+                if(body.Length!=entry.GetProperty("size").GetInt32()||EvidencePolicy.GitBlob(body)!=entry.GetProperty("sha").GetString())
+                    throw new InvalidDataException("API source mismatch");
+                files.Add(name,new System.Text.UTF8Encoding(false,true).GetString(body));
+            }
+            if(!StandalonePlan.SupportsFront(requested,(path,marker)=>files[path].Contains(marker,StringComparison.Ordinal)))
+                throw new InvalidDataException(StandaloneSettingsContract.Api);
+            front=requested;
+        }
+        // Only the authenticated installation receipt is saved. No source or settings authority.
+        await RevalidateStandaloneAsync(selected,binding,token).ConfigureAwait(false);
+        return new(bytes,binding,null,EvidencePolicy.Id(JsonSerializer.SerializeToUtf8Bytes(new {Scope="BinaryOnly",binding,front})),front);
+    }
+    private sealed class SourceCapacityException():IOException("Source analysis capacity exceeded");
+    private async Task<(AssetMetadata Metadata,byte[] Bytes,ArtifactIdentity Artifact)> FetchBinary(MfgReleaseAsset selected, CancellationToken token)
     {
         if (selected is not { Kind: MfgAssetKind.Standalone, Name: MfgReleaseAsset.StandaloneName, Prerelease: false })
             throw new InvalidDataException("Select an official stable Standalone release.");
@@ -86,12 +134,30 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
         var artifact = StandaloneBinary.Read(stream) ?? throw new InvalidDataException("The downloaded file is not a native x64 Standalone DLL.");
         if (!MfgSettingsCapabilityCatalog.TryOfficialReleaseVersion(selected.Tag, out var version) || EvidencePolicy.StableVersion(version.ToString()) != artifact.Version)
             throw new InvalidDataException("Standalone binary version and official release differ.");
-        var bound = await BindCore(null, artifact, selected.Tag, selected.Name, false, token, metadata, bytes).ConfigureAwait(false);
-        if (bound.Offline || bound.Snapshot is null || bound.HistoricalIdentity is null)
-            throw new InvalidDataException("Could not verify the selected Standalone release: " + bound.Status);
-        return (bytes, bound.Snapshot, bound.HistoricalIdentity);
+        if(metadata.Size!=bytes.Length||!metadata.Digest[7..].Equals(artifact.Sha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Official asset digest mismatch.");
+        return (metadata,bytes,artifact);
     }
 
+    internal async Task<EvidenceSnapshot> SceneAddon(MfgReleaseAsset asset,byte[] bytes,CancellationToken token){
+        var meta=await Metadata(asset.Tag,asset.Name,token).ConfigureAwait(false);
+        if(!SameSelection(meta,asset)||asset.Kind!=MfgAssetKind.Addon||asset.Prerelease||
+           !asset.Digest.Equals("sha256:"+EvidencePolicy.Id(bytes),StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Adaptive6.Stale");
+        using var pe=new System.Reflection.PortableExecutable.PEReader(new MemoryStream(bytes,false));
+        var identity=new ArtifactIdentity(EvidencePolicy.Id(bytes),bytes.Length,StandaloneBinary.ReadAddonVersion(pe)+".0","Amd64","NotChecked");
+        var result=await BindCore(null,identity,asset.Tag,asset.Name,false,token,meta,bytes).ConfigureAwait(false);
+        return result.Snapshot??throw new InvalidDataException(result.Status);
+    }
+    internal Task<byte[]> DxvkAsync(CancellationToken token)=>Read(GameKit.DxvkUrl,64*1024*1024,token,true);
+    internal async Task<byte[]> DownloadKitAsync(MfgReleaseAsset selected,CancellationToken token){
+        if(selected.Kind!=MfgAssetKind.Helper||selected.Name!=MfgReleaseAsset.KitName||selected.Prerelease)throw new InvalidDataException();
+        await CheckKitAsync(selected,token);
+        var bytes=await Read(selected.Url,100*1024*1024,token,true).ConfigureAwait(false);
+        if(bytes.LongLength!=selected.Size||!("sha256:"+EvidencePolicy.Id(bytes)).Equals(selected.Digest,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Helper64 SHA-256");
+        return bytes;
+    }
+    internal async Task CheckKitAsync(MfgReleaseAsset selected,CancellationToken token){
+        if(!SameSelection(await Metadata(selected.Tag,selected.Name,token).ConfigureAwait(false),selected))throw new InvalidDataException("Changed asset");
+    }
     private static bool SameSelection(AssetMetadata metadata, MfgReleaseAsset selected) =>
         metadata.ReleaseId == selected.ReleaseId && metadata.AssetId == selected.AssetId && metadata.Size == selected.Size &&
         metadata.Url == selected.Url && metadata.Digest == selected.Digest && metadata.Updated == selected.Updated;
@@ -159,14 +225,18 @@ internal sealed class OfficialAddonEvidenceClient : IDisposable
             using var tree = JsonDocument.Parse(await Read(Api + "git/trees/" + identity.Tree + "?recursive=1", 2 * 1024 * 1024, token).ConfigureAwait(false));
             if (tree.RootElement.GetProperty("sha").GetString() != identity.Tree || tree.RootElement.GetProperty("truncated").GetBoolean()) throw new InvalidDataException("Incomplete source tree.");
             var expected = new Dictionary<string, string>(StringComparer.Ordinal);
+            long bytesInScope=0;
             var nodes = tree.RootElement.GetProperty("tree"); if (nodes.GetArrayLength() > 10000) throw new InvalidDataException("Oversized Git tree.");
             foreach (var node in nodes.EnumerateArray()) {
                 var path = node.GetProperty("path").GetString() ?? "";
                 if (!EvidencePolicy.SourcePath(path)) continue;
                 var sha = node.GetProperty("sha").GetString() ?? "";
                 if (node.GetProperty("type").GetString() != "blob" || node.GetProperty("mode").GetString() != "100644"
-                    || node.GetProperty("size").GetInt64() > 512 * 1024 || !EvidencePolicy.Hash(sha, 40)
-                    || !expected.TryAdd(path, sha) || expected.Count > MfgUpstreamSettingsAnalyzer.MaximumSourceFiles) throw new InvalidDataException("Invalid source tree member.");
+                    || node.GetProperty("size").GetInt64() < 0 || !EvidencePolicy.Hash(sha, 40)
+                    || !expected.TryAdd(path, sha)) throw new InvalidDataException("Invalid source tree member.");
+                var length=node.GetProperty("size").GetInt64();
+                if(length>512*1024 || (bytesInScope+=length)>MfgUpstreamSettingsAnalyzer.MaximumSourceBytes || expected.Count>MfgUpstreamSettingsAnalyzer.MaximumSourceFiles)
+                    throw new SourceCapacityException();
             }
             SourceBlobIdentity[]? sources = null;
             foreach (var sourceKind in new[] { kind, kind == MfgAssetKind.Addon ? MfgAssetKind.Standalone : MfgAssetKind.Addon })

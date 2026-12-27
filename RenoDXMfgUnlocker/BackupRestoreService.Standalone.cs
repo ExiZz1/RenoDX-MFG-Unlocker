@@ -9,9 +9,9 @@ internal sealed record StandaloneRestoreChoice(string TransactionId, string Rela
 {
     internal static StandaloneRestoreChoice? Read(BackupRestorePreview preview, string relativeTarget)
     {
-        if (preview is not { Status: "Completed", ManifestVerified: true, CanRestore: true, Files.Count: 1 } ||
+        if (preview is not { Status: "Completed", ManifestVerified: true, CanRestore: true, Files.Count: >0 } ||
             !preview.Files[0].RelativeTargetPath.Equals(relativeTarget, StringComparison.OrdinalIgnoreCase)) return null;
-        var label = preview.Files[0].Action switch
+        var label = preview.Files.Count>1?"Restore":preview.Files[0].Action switch
         {
             "Remove transaction file" => "Remove Standalone",
             "Restore original" when preview.Files[0].OriginalBackupVerified => "Restore previous file",
@@ -24,8 +24,8 @@ internal sealed record StandaloneRestoreChoice(string TransactionId, string Rela
 public sealed partial class BackupRestoreService
 {
     internal Task<BackupTransactionResult> ExecuteStandaloneAsync(string root, BackupTransactionFile file, StandaloneReceipt receipt,
-        Action<string> revalidate, CancellationToken token, Action<int>? afterApply = null) =>
-        Task.Run(() => Execute(root, [file], token, null, null, afterApply, receipt, revalidate), token);
+        Action<string> revalidate, CancellationToken token, Action<int>? afterApply = null,BackupTransactionFile[]? dependencies=null) =>
+        Task.Run(() => Execute(root, [.. dependencies??[],file], token, null, null, afterApply, receipt, revalidate), token);
 
     internal ManagedStandalone? FindManagedStandalone(GameContext game, string relative, string? hash, string? writingTransaction = null)
     {
@@ -50,7 +50,7 @@ public sealed partial class BackupRestoreService
         }
         return latest is { Status: "Completed", Standalone: { } receipt } &&
             string.Equals(receipt.RelativeExecutable, StandalonePlan.RelativeExe(game), StringComparison.OrdinalIgnoreCase) &&
-            latest.Entries.Single().InstalledSha256.Equals(hash, StringComparison.OrdinalIgnoreCase)
+            latest.Entries[^1].RelativeTargetPath.Equals(relative,StringComparison.OrdinalIgnoreCase) && latest.Entries[^1].InstalledSha256.Equals(hash, StringComparison.OrdinalIgnoreCase)
             ? new(latest.TransactionId, hash, receipt) : null;
     }
 }

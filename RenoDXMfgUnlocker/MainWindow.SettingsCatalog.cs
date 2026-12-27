@@ -99,7 +99,7 @@ public partial class MainWindow
                 var binding=match is not null && match.Commit==source.Commit && match.Tag==source.Tag ? match : null;
                 var reason=StandalonePlan.FoundBeside(game.RuntimeExecutable).Any() ? StandaloneSettingsContract.Ambiguous :
                     binding is null ? "The installed binary has no verified official release binding." : null;
-                var extras = reason is null && game.SelectedApi==ReShadeGraphicsApi.Direct3D12
+                var extras = reason is null && snapshot!=null && StandalonePlan.Supports(game.SelectedApi,snapshot)
                     ? AdaptiveHostSettings.Additional(snapshot,settingsCatalogStore.HostCatalog) : Array.Empty<MfgUnlockSettingDefinition>();
                 return (Binding:binding,Reason:reason,Extras:extras);
             },cancellation.Token);
