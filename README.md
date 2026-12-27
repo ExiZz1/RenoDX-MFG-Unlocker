@@ -1,4 +1,4 @@
-# RenoDX MFG Unlocker v1.8.0 Stable
+# RenoDX MFG Unlocker v1.8.1 Stable
 
 RenoDX MFG Unlocker is a Windows x64 desktop utility by **ExiZz** for installing and managing the official MFG Unlock ReShade Add-on, Standalone and x86 Helper64 releases, editing supported settings, and checking the components associated with a game.
 

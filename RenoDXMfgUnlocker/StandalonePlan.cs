@@ -26,7 +26,11 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
     }
 
     internal ReleaseBinding? ManualSource { get; init; }
-    internal string? CompanionHash { get; init; }
+    internal sealed record ProxyScan(string? Blocker, string Names, string Hashes);
+    internal ProxyScan OtherProxies { get; private init; } = new(null,"","");
+    internal const string Warning = "Other proxy DLLs will remain unchanged. In-game compatibility is unconfirmed. Continue?";
+    internal string? ConfirmProxies(Func<string,bool> confirm) =>
+        OtherProxies.Names.Length == 0 || confirm(OtherProxies.Names) ? OtherProxies.Hashes : null;
     // Only observed distribution identities from ThirteenAG v10.1.3. Never grants
     // ownership, write permission to winmm.dll, or a claim that both modules ran.
     private static string? IndependentLoader(GameContext g,string target,string path)
@@ -44,8 +48,14 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
         return sha is "DC3AB60EFF4486DA8E5BCCA72D0303BD8F204A1E960AF61FEF6130401FBD17C5"
             or "500EF6A6FAAC49B79FFD116045720452ADC8A40E4EE641A25E7CD1B4D1F07269" ? sha:null;
     }
-    internal static string? Companion(GameContext g,string target)=>
-        IndependentLoader(g,target,Path.Combine(g.RuntimeDirectory,"winmm.dll"))!=null?"Ultimate ASI Loader · winmm.dll":null;
+    // Only the installer can accept a separate proxy. Host attribution remains strict.
+    internal static ProxyScan InspectInstall(GameContext game,string target)
+    {
+        var names=new List<string>();
+        var hashes=new List<string>();
+        var blocker=Conflicts(game,target,names,hashes).FirstOrDefault();
+        return new(blocker,string.Join(", ",names),string.Join(";",hashes));
+    }
 
     internal static bool Supports(ReShadeGraphicsApi api, EvidenceSnapshot snapshot)
     {
@@ -94,7 +104,8 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
         if (running(game.RuntimeExecutable)) throw new IOException("Close the selected game before installing Standalone.");
         var target = Path.Combine(game.RuntimeDirectory, slot);
         var relative = Path.GetRelativePath(game.Root, target).Replace('\\', '/');
-        foreach (var path in Conflicts(game, target))
+        var scan = InspectInstall(game,target);
+        if (scan.Blocker is {} path)
             throw new IOException("Another proxy or MFG Add-on occupies a host location: " + Path.GetRelativePath(game.Root, path));
         EvidencePolicy.SafePath(target);
         var current = File.Exists(target) ? backups.FindManagedStandalone(game, relative, StandaloneBinary.Read(target)?.Sha256, writingTransaction) : null;
@@ -108,10 +119,12 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
                 current?.Sha256??manual?.Artifact.Sha256, artifact.Sha256, true,
                 manual!=null?PlanOwnership.ExplicitLegacyMaintenance:current is null ? PlanOwnership.Unknown : PlanOwnership.AuthenticatedTransaction, "StandaloneProxy"));
         var exe = new FileInfo(game.RuntimeExecutable);
-        return new(game, slot, target, relative, snapshotIdentity, artifact.Sha256, current, exe.Length, exe.LastWriteTimeUtc){ManualSource=manual,CompanionHash=IndependentLoader(game,target,Path.Combine(game.RuntimeDirectory,"winmm.dll"))};
+        return new(game, slot, target, relative, snapshotIdentity, artifact.Sha256, current, exe.Length, exe.LastWriteTimeUtc){ManualSource=manual,OtherProxies=scan};
     }
 
-    internal static IEnumerable<string> Conflicts(GameContext game, string target)
+    internal static IEnumerable<string> Conflicts(GameContext game, string target) => Conflicts(game,target,null,null);
+
+    private static IEnumerable<string> Conflicts(GameContext game,string target,List<string>? names,List<string>? hashes)
     {
         foreach (var folder in new[] { game.RuntimeDirectory, game.Root, Path.GetDirectoryName(game.LauncherExecutable) }
                      .OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase))
@@ -123,7 +136,23 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
             foreach (var path in HostSlots.Select(name => Path.Combine(folder, name)))
             {
                 EvidencePolicy.SafePath(path);
-                if (!path.Equals(target, StringComparison.OrdinalIgnoreCase) && (File.Exists(path) || Directory.Exists(path)) && IndependentLoader(game,target,path)==null) yield return path;
+                if (path.Equals(target,StringComparison.OrdinalIgnoreCase)) continue;
+                if (Directory.Exists(path)) { yield return path; continue; }
+                if (!File.Exists(path)) continue;
+                if (names == null || hashes == null)
+                {
+                    if (IndependentLoader(game,target,path)==null) yield return path;
+                    continue;
+                }
+                var file=ReShadeDetectionService.ReadEvidence(path);
+                if (!file.IsNativeX64Dll || file.StandaloneMarker || file.IsReShade ||
+                    Path.GetFileName(path).Equals(MfgReleaseAsset.StandaloneName,StringComparison.OrdinalIgnoreCase))
+                {
+                    yield return path;
+                    continue;
+                }
+                names.Add(Path.GetRelativePath(game.Root,path));
+                hashes.Add(file.Sha256);
             }
             foreach (var path in Directory.EnumerateFiles(folder, "*mfgunlock*.addon64", SearchOption.TopDirectoryOnly).Take(1)) yield return path;
         }
@@ -135,8 +164,9 @@ internal sealed record StandalonePlan(GameContext Game, string Slot, string Targ
         var snapshot = evidence.Load(SnapshotIdentity);
         return CommitAssetAsync(new(bytes,snapshot.Binding,snapshot,SnapshotIdentity),backups,currentContext,running,token,afterApply);
     }
-    internal Task<BackupTransactionResult> CommitAssetAsync(OfficialAddonEvidenceClient.InstallAsset asset, BackupRestoreService backups,Func<bool> currentContext,Func<string,bool> running,CancellationToken token,Action<int>? afterApply=null,BackupTransactionFile[]? dependencies=null)
+    internal Task<BackupTransactionResult> CommitAssetAsync(OfficialAddonEvidenceClient.InstallAsset asset, BackupRestoreService backups,Func<bool> currentContext,Func<string,bool> running,CancellationToken token,Action<int>? afterApply=null,BackupTransactionFile[]? dependencies=null,string proxyConsent="")
     {
+        if (proxyConsent!=OtherProxies.Hashes) throw new IOException("The selected game, proxy, or file changed. Open a fresh Preview.");
         var bytes=asset.Bytes;
         using var stream = new MemoryStream(bytes, writable: false);
         if (StandaloneBinary.Read(stream) != asset.Binding.Artifact || asset.Binding.Artifact.Sha256 != AssetSha256)

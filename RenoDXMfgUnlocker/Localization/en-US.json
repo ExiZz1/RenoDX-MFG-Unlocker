@@ -51,7 +51,7 @@
   "Select Helper64 for a 32-bit game.": "Select Helper64 for a 32-bit game.",
   "Restore the current installation before switching methods.": "Restore the current installation before switching methods.",
   "Official manual installation. Updating saves the current file first.": "Official manual installation. Updating saves the current file first.",
-  "Separate ASI loader. Runtime compatibility is unconfirmed.": "Separate ASI loader. Runtime compatibility is unconfirmed.",
+  "Other proxy DLLs will remain unchanged. In-game compatibility is unconfirmed. Continue?": "Other proxy DLLs will remain unchanged. In-game compatibility is unconfirmed. Continue?",
   "Checking files…": "Checking files…",
   "Review the installation method.": "Review the installation method.",
   "On disk": "On disk",

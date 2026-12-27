@@ -1,3 +1,12 @@
+# RenoDX MFG Unlocker v1.8.1 Stable by ExiZz
+
+## Standalone proxy compatibility
+
+- Installing or updating Standalone now asks for confirmation when another proxy DLL can remain in place. The installer rechecks the other DLLs before writing. Occupied target slots and conflicting MFG Unlock installations remain protected.
+- Fixed a duplicate proxy filename in the installed Standalone status on Home.
+
+Compatibility with third-party proxies depends on the game and the components involved.
+
 # RenoDX MFG Unlocker v1.8.0 Stable by ExiZz
 
 Windows x64, self-contained. This independent manager installs and configures official [MFG Unlock](https://github.com/mavismmg/MFGAdaUnlock-RenoDx) builds by Mateus Jorge (mavismmg) and contributors.

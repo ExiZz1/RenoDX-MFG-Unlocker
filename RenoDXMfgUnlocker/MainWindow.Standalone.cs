@@ -64,12 +64,13 @@ public partial class MainWindow
                 var binding = files.Length == 1 ? evidence.ApplicationBinding(files[0].Artifact.Version, files[0].Artifact.Sha256, MfgAssetKind.Standalone).Match?.Binding : null;
                 var managed = selected is null ? null : backup.FindManagedStandalone(game, Path.GetRelativePath(game.Root, selected.Path).Replace('\\', '/'), selected.Artifact.Sha256);
                 inspection.Token.ThrowIfCancellationRequested();
-                var conflict = StandalonePlan.Conflicts(game, target).FirstOrDefault();
+                var scan = StandalonePlan.InspectInstall(game,target);
+                var conflict = scan.Blocker;
                 if (conflict is null && (Directory.Exists(target) || File.Exists(target) && managed is null)) conflict = target;
                 var recovery = managed is null ? null : StandaloneRestoreChoice.Read(backup.PreviewRestore(game.Root, managed.TransactionId),
                     Path.GetRelativePath(game.Root, target).Replace('\\', '/'));
                 return new StandaloneHomeObservation(files, binding, managed, conflict, false, recovery,
-                    conflict!=null && !files.Any(f=>SamePath(f.Path,conflict))?GameKit.ProxyHint(conflict):"",StandalonePlan.Companion(game,target));
+                    conflict!=null && !files.Any(f=>SamePath(f.Path,conflict))?GameKit.ProxyHint(conflict):"",scan.Names.Length==0?null:scan.Names);
             });
             if (revision == standaloneRevision)
             {
@@ -98,6 +99,7 @@ public partial class MainWindow
         var l = LocalizedPresentation.Language;
         var standalone = homeAssetKind == MfgAssetKind.Standalone;
         manualOfficial=standaloneHome is {Managed:null,Files.Length:1} checkedHome&&checkedHome.Conflict==checkedHome.Files[0].Path&&
+            string.Equals(Path.GetFileName(checkedHome.Conflict),HomeProxySlot.SelectedItem as string,StringComparison.OrdinalIgnoreCase)&&
             allReleases.Count(r=>r.Asset.Kind==MfgAssetKind.Standalone&&!r.Asset.Prerelease&&
                 r.Asset.Digest.Equals("sha256:"+checkedHome.Files[0].Artifact.Sha256,StringComparison.OrdinalIgnoreCase))==1;
         HomeStandaloneOptions.Visibility = standalone ? Visibility.Visible : Visibility.Collapsed;
@@ -207,14 +209,16 @@ public partial class MainWindow
             var extras=options.Scene?await PrepareRuntime(game,package.Snapshot,false,options.Dlss,retained,timeout.Token):[];
             if (!Current()) throw new IOException("The selected game, proxy, or file changed. Open a fresh Preview.");
             if (extras.Length==0&&(preview.Current?.Sha256??prior?.Artifact.Sha256) == preview.AssetSha256) { SetStatus(l.Lookup("This Standalone build is already installed.")); return; }
+            var consent=preview.ConfirmProxies(names=>ShowThemeConfirmation("Standalone · "+slot,l.Lookup(StandalonePlan.Warning)+"\n\n"+names));
+            if (consent==null) return;
             if (!await ConfirmBundle(game,asset,[new(preview.RelativeTarget,package.Bytes,preview.Current!=null||prior!=null,preview.Current?.Sha256??prior?.Artifact.Sha256),..extras],"Standalone · "+preview.Target+
                 (prior==null?"":"\n"+l.Lookup("Official manual installation. Updating saves the current file first."))+
-                (preview.CompanionHash==null?"":"\nwinmm.dll · "+l.Lookup("Separate ASI loader. Runtime compatibility is unconfirmed."))+(package.Snapshot==null?"\n"+l.Lookup(StandaloneSettingsContract.Provenance):""))) return;
+                (package.Snapshot==null?"\n"+l.Lookup(StandaloneSettingsContract.Provenance):""))) return;
             await client.RevalidateStandaloneAsync(asset, package.Binding, timeout.Token);
             if(oldAsset!=null)await client.RevalidateStandaloneAsync(oldAsset,prior!,timeout.Token);
             var result = await Task.Run(() =>{
                 if(package.Snapshot!=null&&store.Load(package.Identity).Binding.Artifact!=package.Binding.Artifact)throw new IOException("Adaptive6.Stale");
-                return preview.CommitAssetAsync(package,backup,Current,ClosedCheck,timeout.Token,dependencies:extras);
+                return preview.CommitAssetAsync(package,backup,Current,ClosedCheck,timeout.Token,dependencies:extras,proxyConsent:consent);
             },timeout.Token);
             SetStatus(l.Lookup("Standalone installation completed."));
             Log("Standalone transaction: " + result.TransactionId);

@@ -51,7 +51,7 @@
   "Select Helper64 for a 32-bit game.": "Pro 32bitovou hru vyberte Helper64.",
   "Restore the current installation before switching methods.": "Před změnou vraťte instalaci zpět. Zkontrolujte ručně přidané soubory.",
   "Official manual installation. Updating saves the current file first.": "Oficiální ruční instalace. Před aktualizací se soubor zálohuje.",
-  "Separate ASI loader. Runtime compatibility is unconfirmed.": "Samostatný zavaděč ASI. Součinnost ve hře není ověřena.",
+  "Other proxy DLLs will remain unchanged. In-game compatibility is unconfirmed. Continue?": "Ostatní proxy DLL zůstanou beze změny. Kompatibilita ve hře není ověřena. Pokračovat?",
   "Checking files…": "Kontrola souborů…",
   "Review the installation method.": "Zkontrolujte způsob instalace.",
   "On disk": "Na disku",

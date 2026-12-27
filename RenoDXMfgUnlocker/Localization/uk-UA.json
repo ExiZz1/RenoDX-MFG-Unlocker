@@ -51,7 +51,7 @@
   "Select Helper64 for a 32-bit game.": "Для 32-бітної гри оберіть Helper64.",
   "Restore the current installation before switching methods.": "Перед зміною способу встановлення відновіть попередній стан. Якщо файл встановлено вручну, перевірте його власника.",
   "Official manual installation. Updating saves the current file first.": "Офіційний файл встановлено вручну. Перед оновленням буде створено його копію.",
-  "Separate ASI loader. Runtime compatibility is unconfirmed.": "Окремий завантажувач ASI. Сумісність у грі не підтверджено.",
+  "Other proxy DLLs will remain unchanged. In-game compatibility is unconfirmed. Continue?": "Інші проксі-DLL залишаться без змін. Сумісність у грі не підтверджено. Продовжити?",
   "Checking files…": "Перевіряємо файли…",
   "Review the installation method.": "Перевірте спосіб встановлення.",
   "On disk": "На диску",

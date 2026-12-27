@@ -94,8 +94,8 @@ public partial class MainWindow
         else if(conflict)HomeStandaloneWarning.Text=l.Lookup("Restore the current installation before switching methods.")+
             (standalone&&standaloneHome?.Conflict is {} path&&!path.EndsWith(".addon64",StringComparison.OrdinalIgnoreCase)?"\n"+l.Format("Proxy or host conflict: {0}",Path.GetFileName(path))+standaloneHome.Detail:"");
         else if(standalone&&manualOfficial)HomeStandaloneWarning.Text=l.Lookup("Official manual installation. Updating saves the current file first.");
-        else if(standalone&&standaloneHome?.Companion is {} name&&string.IsNullOrEmpty(HomeStandaloneWarning.Text))
-            HomeStandaloneWarning.Text=name+" · "+l.Lookup("Separate ASI loader. Runtime compatibility is unconfirmed.");
+        if(standalone&&!conflict&&!incompatible&&standaloneHome?.Companion is {} name&&(manualOfficial||string.IsNullOrEmpty(HomeStandaloneWarning.Text)))
+            HomeStandaloneWarning.Text+=(manualOfficial?"\n":"")+name+" · "+l.Lookup(StandalonePlan.Warning);
         if(!valid){HomeAssetStatus.Text="";HomeStandaloneWarning.Text="";}
         else if(hasStandalone&&!standalone)HomeAssetStatus.Text=StandaloneDiskStatus(l);
         else if(hasAddon&&selectedAddonEvidence is {Exists:true} info&&info.MatchesTarget(selectedGameRoot,selectedExe))
@@ -103,7 +103,7 @@ public partial class MainWindow
         else if(kitTransaction!=null)HomeAssetStatus.Text="Helper64 · "+kitStatus;
         else if(kit&&string.IsNullOrEmpty(kitStatus))HomeAssetStatus.Text=l.Lookup("Not found beside EXE");
         if(valid&&architecture==null)HomeAssetStatus.Text=l.Lookup("Checking files…");
-        if(standalone&&valid&&architecture=="x64"&&standaloneHome is {Unsafe:false,Conflict:null})
+        if(standalone&&!hasStandalone&&valid&&architecture=="x64"&&standaloneHome is {Unsafe:false,Conflict:null})
             HomeAssetStatus.Text+="   ·   "+HomeProxySlot.SelectedItem;
         HomeStandaloneWarning.Visibility=string.IsNullOrEmpty(HomeStandaloneWarning.Text)?Visibility.Collapsed:Visibility.Visible;
         HomeStandaloneRestore.Visibility=standalone&&standaloneHome?.Recovery!=null?Visibility.Visible:Visibility.Collapsed;

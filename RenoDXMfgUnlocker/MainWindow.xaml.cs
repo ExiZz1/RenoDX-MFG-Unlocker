@@ -99,7 +99,7 @@ public partial class MainWindow : Window
         InitializeUpstreamReleaseNotice();
         StateChanged += (_, _) => RefreshWindowCommandLanguage();
         streamlineLocalArchiveValidator = new StreamlineLocalArchiveValidator(streamlineDownloads.DownloadsDirectory);
-        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.8.0";
+        var appVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "1.8.1";
         AppVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         AboutVersionText.Text = $"v{TechnicalVersionDisplay.Format(appVersion)}";
         ApplicationReleaseStatus.Apply(HomeReleaseBadge,HomeReleaseStatusText,appVersion);

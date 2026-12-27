@@ -248,6 +248,7 @@ checks.Add(("rc9 provider-only change leaves identical Streamline files untouche
 checks.Add(("Windows symbolic link specifically is rejected (no junction fallback)",TransactionRejectsSymbolicLinkOnly));
 checks.AddRange(StandalonePhase1Checks.All());
 checks.Add(("dev3 library availability and distribution updates",HomeChecks.Discovery));
+checks.Add(("v181 proxy update",HomeChecks.ProxyUpdate));
 checks.Add(("dev2 combined plan",HomeChecks.Bundle));
 checks.Add(("dev2 controlled configuration restore",HomeChecks.Merge));
 checks.Add(("v180 DX11 clean install without full tree", MultiChecks.CleanDx11));

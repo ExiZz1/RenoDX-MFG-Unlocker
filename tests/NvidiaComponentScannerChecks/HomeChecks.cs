@@ -54,6 +54,65 @@ internal static class HomeChecks
         if(Preview()!=null)throw new Exception("Tampered snapshot");
         Console.WriteLine(plan.Summary+" · "+(string.IsNullOrEmpty(dir)?"fixture":"local snapshots"));
     }
+    internal static void ProxyUpdate()
+    {
+        var dir=Environment.GetEnvironmentVariable("RENODX_180")??throw new SkipCheckException("Official pinned sources required");
+        var fixture=Environment.GetEnvironmentVariable("RENODX_PROXY_FIXTURE")??throw new SkipCheckException("External x64 proxy fixture required");
+        using var list=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"releases.json")));
+        using var f=new StandalonePhase1Checks.Fixture();
+        OfficialAddonEvidenceClient.InstallAsset Package(string tag)
+        {
+            var r=list.RootElement.EnumerateArray().Single(x=>x.GetProperty("tag_name").GetString()==tag);
+            var asset=MfgReleaseAsset.Classify(r).Single(x=>x.Kind==MfgAssetKind.Standalone);
+            using var http=new HttpClient(new MultiChecks(Path.Combine(dir,tag),r,true));
+            using var c=new OfficialAddonEvidenceClient(f.Store,http);
+            return c.PrepareStandaloneAsync(asset,true,default).GetAwaiter().GetResult();
+        }
+        var old=Package("2.0.0");
+        var next=Package("2.1.1");
+        var g=f.Game;
+        var foreign=Path.Combine(g.RuntimeDirectory,"winmm.dll");
+        var target=Path.Combine(g.RuntimeDirectory,"dxgi.dll");
+        File.Copy(fixture,foreign);
+        var sha=SelfUpdateVerifier.Sha(fixture);
+        void Verify(string? expected)
+        {
+            if(SelfUpdateVerifier.Sha(foreign)!=sha || (expected==null?File.Exists(target):
+                !string.Equals(SelfUpdateVerifier.Sha(target),expected,StringComparison.OrdinalIgnoreCase)))throw new Exception("Unexpected proxy state");
+        }
+        void Block(Action call){try{call();}catch(IOException){return;}throw new Exception("Missing protection");}
+        StandalonePlan Preview(ReleaseBinding? previous=null)=>StandalonePlan.InstallPreview(g,"dxgi.dll",next,f.Backup,_=>false,manual:previous);
+        BackupTransactionResult Commit(StandalonePlan p,string consent)=>p.CommitAssetAsync(next,f.Backup,()=>true,_=>false,default,proxyConsent:consent).GetAwaiter().GetResult();
+        var clean=Preview();
+        if(clean.ConfirmProxies(_=>false)!=null)throw new Exception("Cancellation");
+        Block(()=>Commit(clean,""));
+        Verify(null);
+        var accepted=clean.ConfirmProxies(names=>names.Contains("winmm.dll"))??throw new Exception("Warning");
+        File.AppendAllText(foreign,"!");
+        Block(()=>Commit(clean,accepted));
+        File.Copy(fixture,foreign,true);
+        var tx=Commit(Preview(),accepted);
+        Verify(next.Binding.Artifact.Sha256);
+        f.Backup.RestoreAsync(g.Root,tx.TransactionId).GetAwaiter().GetResult();
+        Verify(null);
+        File.Copy(foreign,target);
+        Block(()=>Preview());
+        Verify(sha);
+        File.WriteAllBytes(target,old.Bytes);
+        var duplicate=Path.Combine(g.RuntimeDirectory,"version.dll");
+        File.WriteAllBytes(duplicate,next.Bytes);
+        Block(()=>Preview(old.Binding));
+        File.Delete(duplicate);
+        var update=Preview(old.Binding);
+        if(update.ConfirmProxies(_=>false)!=null)throw new Exception("Update cancellation");
+        Verify(old.Binding.Artifact.Sha256);
+        var upgraded=Commit(update,update.ConfirmProxies(_=>true)!);
+        Verify(next.Binding.Artifact.Sha256);
+        f.Backup.RestoreAsync(g.Root,upgraded.TransactionId).GetAwaiter().GetResult();
+        Verify(old.Binding.Artifact.Sha256);
+        Console.WriteLine("Clean install + manual 2.0.0 -> 2.1.1 + both restores, cancel, stale, target, duplicate OK. Companion "+sha);
+    }
+
     internal static void Bundle(){
         var dir=Environment.GetEnvironmentVariable("RENODX_180")??throw new SkipCheckException("Official pinned sources required");
         using var list=JsonDocument.Parse(File.ReadAllBytes(Path.Combine(dir,"releases.json")));
@@ -84,22 +143,23 @@ internal static class HomeChecks
         using(var z=ZipFile.OpenRead(Path.Combine(dir,"..","dev2","Ultimate-ASI-Loader_x64.zip")))
             z.Entries.Single(e=>e.Name=="dinput8.dll").ExtractToFile(winmm);
         var plan=StandalonePlan.InstallPreview(g,"dxgi.dll",p,f.Backup,_=>false);
-        if(plan.CompanionHash==null)throw new Exception("ASI");
-        try{plan.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,i=>{if(i==2)throw new IOException("injected");},rows).GetAwaiter().GetResult();throw new Exception("Missing failure");}
+        var consent=plan.ConfirmProxies(names=>names.Contains("winmm.dll"))??throw new Exception("ASI");
+        if(consent.Length!=64)throw new Exception("ASI hash");
+        try{plan.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,i=>{if(i==2)throw new IOException("injected");},rows,consent).GetAwaiter().GetResult();throw new Exception("Missing failure");}
         catch(Exception e)when(e.ToString().Contains("injected")){}
         void Clean(){
             if(rows.Any(x=>File.Exists(Path.Combine(g.Root,x.RelativeTargetPath)))||!File.ReadAllBytes(existing).SequenceEqual(sdk[0].InstalledBytes)||
-               SelfUpdateVerifier.Sha(winmm).ToUpperInvariant()!=plan.CompanionHash)throw new Exception("Partial or unrelated change");
+               SelfUpdateVerifier.Sha(winmm).ToUpperInvariant()!=consent)throw new Exception("Partial or unrelated change");
         }
         Clean();
-        var tx=plan.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,dependencies:rows).Result;
+        var tx=plan.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,dependencies:rows,proxyConsent:consent).Result;
         if(f.Backup.FindManagedStandalone(g,plan.RelativeTarget,plan.AssetSha256)==null)throw new Exception("Owner");
         f.Backup.RestoreAsync(g.Root,tx.TransactionId).GetAwaiter().GetResult();
         Clean();
         if(File.Exists(plan.Target))throw new Exception("Proxy retained");
         File.WriteAllBytes(plan.Target,p.Bytes);
         var manual=StandalonePlan.InstallPreview(g,"dxgi.dll",p,f.Backup,_=>false,manual:p.Binding);
-        var adopted=manual.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,dependencies:rows).Result;
+        var adopted=manual.CommitAssetAsync(p,f.Backup,()=>true,_=>false,default,dependencies:rows,proxyConsent:consent).Result;
         f.Backup.RestoreAsync(g.Root,adopted.TransactionId).GetAwaiter().GetResult();
         Clean();
         if(!File.ReadAllBytes(plan.Target).SequenceEqual(p.Bytes))throw new Exception("Manual proxy lost");
